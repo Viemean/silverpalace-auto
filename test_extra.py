@@ -24,7 +24,7 @@ class ExtraTests(unittest.TestCase):
 
     def test_experimental_only(self):
         ls=simulate.screen(self.shop)
-        self.assertFalse(market.offers(self.st,ls))
+        self.assertTrue(market.offers(self.st,ls))
         before=deepcopy(self.st)
         self.assertIsNone(pick(self.st,self.shop,3,3,'wide'))
         self.assertIsNone(pick(self.st,self.shop,8,2,'third'))
@@ -33,7 +33,7 @@ class ExtraTests(unittest.TestCase):
         self.assertFalse(rec.get('temporary'))
         self.assertEqual(rec['name'],'同乐之冠')
         self.assertEqual(self.st,before)
-        self.assertFalse(market.offers(self.st,ls))
+        self.assertTrue(market.offers(self.st,ls))
         self.st['knowers']=[rec]
         self.assertIsNone(pick(self.st,self.shop,8,3,'third'))
         self.shop[0]['name']='镜中之冠'

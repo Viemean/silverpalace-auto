@@ -126,9 +126,12 @@ def hand(st,ls):
     st.pop('selecting')
     if action=='play':
         click(*game.PLAY_BTN,.2)
+        un_used=len(idx)-len(best['计分牌'])
         for k in st['knowers']:
             if k['name']=='双射之冠' and best['牌型'] in ('成对','双发','三方','三二互证','四家族'):k['red']=k.get('red',0)+8
             if k['name']=='饱和集' and len(best['计分牌'])==5:k['red']=k.get('red',0)+4
+            if k['name']=='孤行之冠' and un_used>0:k['red']=k.get('red',0)+4*un_used
+            if k['name']=='稳定结构' and un_used==2:k['red']=k.get('red',0)+10
         st['pred']=me+best['分数'];st['plays']-=1
         st.setdefault('played',{});st['played'][best['牌型']]=st['played'].get(best['牌型'],0)+1
     else:
@@ -214,9 +217,13 @@ def shop(st,ls):
             st['pending']=None;st.setdefault('owned',[]).append(n);save(st);log('买入',n,cost,after,rec)
             break
         else:
-            if money>=market.REROLL_MIN and turn<market.REROLL_TURNS and any(l['t'].strip()=='更换' and abs(l['cx']-748)<25 for l in ls):
+            if market.should_reroll(st, money, turn, count_known=bool(count)) and any(l['t'].strip()=='更换' and abs(l['cx']-748)<25 for l in ls):
                 click(748,967,1.55)
                 if game.money()==money:log('更换未确认');return False
+                for k in st['knowers']:
+                    if k['name']=='好事之徒':
+                        k['blue']=k.get('blue',0)+20;k['mult']=round(k.get('mult',1.0)+.1,2)
+                save(st)
                 continue
             return any(l['t'].replace(' ','')=='下一回合' and abs(l['cx']-1203)<25 and abs(l['cy']-967)<20 for l in ls)
     return False

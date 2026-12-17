@@ -120,9 +120,12 @@ class Run:
             if action == 'play':
                 got = self.score_play(chosen)
                 me += got['分数']
+                un_used = len(chosen) - len(got['计分牌'])
                 for k in st['knowers']:  # pilot.py grows these after each play
                     if k['name'] == '双射之冠' and got['牌型'] in strategy.PAIR: k['red'] = k.get('red', 0) + 8
                     if k['name'] == '饱和集' and len(got['计分牌']) == 5: k['red'] = k.get('red', 0) + 4
+                    if k['name'] == '孤行之冠' and un_used > 0: k['red'] = k.get('red', 0) + 4 * un_used
+                    if k['name'] == '稳定结构' and un_used == 2: k['red'] = k.get('red', 0) + 10
                 st['plays'] -= 1; st['played'][got['牌型']] = st['played'].get(got['牌型'], 0) + 1
                 self.log(f'  {rnd} {me}/{opp} 出 {" ".join(chosen)} {got["牌型"]} {got["分数"]}')
             else:
@@ -177,6 +180,9 @@ class Run:
                 if market.should_reroll(st, self.money, turn, refreshed=refreshed):
                     refreshed = True
                     self.money -= self.cfg.reroll; shop = self.draw_shop()
+                    for k in st['knowers']:
+                        if k['name'] == '好事之徒':
+                            k['blue'] = k.get('blue', 0) + 20; k['mult'] = round(k.get('mult', 1.0) + .1, 2)
                     self.log(f'  刷新 余 {self.money}')
                     continue
                 return

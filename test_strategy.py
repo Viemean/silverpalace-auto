@@ -120,6 +120,43 @@ class StrategyTests(unittest.TestCase):
         )
         self.assertEqual(advise.evaluate(['AR', 'KM', 'QS', 'JR', 'TM'], st)['分数'], 22600)
 
+    def test_late_last_stand_without_multiplier(self):
+        import market
+        st = dict(
+            cur_round='9/14', slots=6,
+            knowers=[dict(id='named', name=n) for n in ('跳跃', '辐射', '特权', '节俭')],
+            played={},
+        )
+        offers = [dict(t='最后一战', cx=646, cy=309), dict(t='罕见', cx=750, cy=309)]
+        rows = market.offers(st, offers)
+        self.assertEqual([r[1] for r in rows], ['最后一战'])
+
+    def test_early_lager_restraint_without_knowers(self):
+        import market
+        st = dict(cur_round='2/14', slots=6, knowers=[], played={})
+        offers = [dict(t='孤独拉格', cx=646, cy=309), dict(t='提升散证等级', cx=646, cy=365)]
+        self.assertEqual(market.offers(st, offers), [])
+
+    def test_new_knowers_scoring_and_synergy(self):
+        import advise, market
+        st_pub = dict(knowers=[dict(id='named', name='公信之冠')], levels={'散证': [20, 3]}, plays=3, disc=3, seen=[])
+        self.assertEqual(advise.evaluate(['AS'], st_pub)['可信度'], 23)
+        st_un = dict(
+            knowers=[dict(id='named', name='孤行之冠'), dict(id='named', name='稳定结构')],
+            levels={}, plays=3, disc=3, seen=[],
+        )
+        self.assertEqual(advise.evaluate(['9M', '9R', '4S', '2F'], st_un)['可信度'], 25)
+        st_face = dict(
+            knowers=[dict(id='named', name='群像'), dict(id='named', name='上流阶层'), dict(id='named', name='加冕')],
+            levels={}, plays=3, disc=3, seen=[],
+        )
+        res = advise.evaluate(['9M'], st_face)
+        self.assertEqual(res['传闻'], 10 + 9 + 30)
+        self.assertEqual(res['可信度'], 1)
+        even_offer = [dict(t='偶合之冠', cx=646, cy=309), dict(t='普通', cx=750, cy=309)]
+        self.assertEqual(market.offers(dict(cur_round='3/14', slots=5, knowers=[], played={}, no_face=False), even_offer), [])
+        self.assertEqual([r[1] for r in market.offers(dict(cur_round='3/14', slots=5, knowers=[], played={}, no_face=True), even_offer)], ['偶合之冠'])
+
 
 
 class TwoPlayTests(unittest.TestCase):
