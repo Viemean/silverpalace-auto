@@ -28,5 +28,7 @@ next.json
 *_error.txt
 clicker.log.old
 char_done.png
-
+.venv/
+app.lock
+campaign.lock
 cache/onnxruntime/

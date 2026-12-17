@@ -20,9 +20,15 @@ def save(st):
     tmp=root/'next.json'
     tmp.write_text(json.dumps(st,ensure_ascii=False,indent=1),encoding='utf8')
     tmp.replace(root/'state.json')
+IS_LINUX = sys.platform.startswith("linux")
 def check():
+    if (root/"card.stop").exists():raise SystemExit('F8')
+    if IS_LINUX:
+        b=capture.client_rect(1)
+        if (b['width'],b['height'])!=(1920,1080):raise SystemExit('游戏最小化或尺寸变化')
+        return
     u=ctypes.windll.user32
-    if (root/"card.stop").exists() or u.GetAsyncKeyState(119)&0x8001:raise SystemExit('F8')
+    if u.GetAsyncKeyState(119)&0x8001:raise SystemExit('F8')
     h=capture.find_window();b=capture.client_rect(h)
     if u.IsIconic(h) or (b['width'],b['height'])!=(1920,1080):raise SystemExit('游戏最小化或尺寸变化')  # background mode: game may be covered
 def click(x,y,delay=.7):

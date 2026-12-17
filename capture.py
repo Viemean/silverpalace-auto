@@ -1,12 +1,37 @@
 """Capture the SilverPalace window (client area) to a PNG. Read-only: never clicks or focuses."""
-import ctypes, ctypes.wintypes as wt, sys, time
-import mss, mss.tools
+import json, socket, sys, time
 from PIL import Image
 
-ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # per-monitor v2
-u = ctypes.windll.user32
+IS_LINUX = sys.platform.startswith("linux")
+
+if not IS_LINUX:
+    import ctypes, ctypes.wintypes as wt
+    import mss, mss.tools
+
+    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    u = ctypes.windll.user32
+else:
+    class _LinuxUser32:
+        IsIconic = staticmethod(lambda _h: 0)
+
+    u = _LinuxUser32()
+
+
+def _linux_ping():
+    try:
+        with socket.create_connection(('127.0.0.1', 47321), timeout=3) as s:
+            s.sendall(b'{"op":"ping"}')
+            return json.loads(s.recv(4096).decode())
+    except OSError as e:
+        raise SystemExit(f'点击/截屏服务 clicker.py 未运行（127.0.0.1:47321）：{e}')
+
 
 def find_window(title='SilverPalace'):
+    if IS_LINUX:
+        r = _linux_ping()
+        if not r.get('vk'):
+            raise SystemExit('未检测到游戏画面（请确认游戏已设置 OBS_VKCAPTURE=1 且为 1920x1080）')
+        return 1
     hits = []
     @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     def cb(h, _):
@@ -21,14 +46,17 @@ def find_window(title='SilverPalace'):
     if not hits: raise SystemExit('找不到 SilverPalace 窗口')
     return hits[0]
 
+
 def client_rect(h):
+    if IS_LINUX:
+        r = _linux_ping()
+        return r.get('box') or dict(left=0, top=0, width=0, height=0)
     r = wt.RECT(); u.GetClientRect(h, ctypes.byref(r))
     p = wt.POINT(0, 0); u.ClientToScreen(h, ctypes.byref(p))
     return dict(left=p.x, top=p.y, width=r.right, height=r.bottom)
 
+
 def bg_shot(path):
-    # Ask the elevated clicker for a PrintWindow capture: works while other windows cover the game.
-    import json, os, socket
     try:
         s = socket.create_connection(('127.0.0.1', 47321), timeout=5)
         with s, s.makefile('rb') as stream:
@@ -40,24 +68,23 @@ def bg_shot(path):
     except Exception:
         return False
 
-SIZE = (1920, 1080)  # every crop and click coordinate is native 1920x1080 client px; never rescale
-SIZE_ERR = '分辨率异常'  # campaign.py stops at once on this prefix instead of retrying
+SIZE = (1920, 1080)
+SIZE_ERR = '分辨率异常'
 
 def grab(path='shot.png', retries=3):
-    """Capture the client area. The window can change size between the size check before a click and
-    this capture (fullscreen switching, alt-tab), so check the client rect and the saved image both,
-    wait and retry a few times, then stop with the size we saw."""
     for i in range(retries + 1):
         if i: time.sleep(.3)
         h = find_window()
-        if u.IsIconic(h): raise SystemExit('游戏窗口被最小化了')
+        if not IS_LINUX and u.IsIconic(h): raise SystemExit('游戏窗口被最小化了')
         box = client_rect(h); size = (box['width'], box['height'])
         if size != SIZE: continue
         if not bg_shot(path):
+            if IS_LINUX:
+                raise SystemExit('无法通过 obs-vkcapture 获取游戏帧')
             with mss.mss() as s:
                 img = s.grab(box)
                 mss.tools.to_png(img.rgb, img.size, output=path)
-        with Image.open(path) as im: size = im.size  # PrintWindow sizes the frame at its own moment
+        with Image.open(path) as im: size = im.size
         if size == SIZE: return path, box
     raise SystemExit(f'{SIZE_ERR}：游戏画面是 {size[0]}×{size[1]}，需要 1920×1080')
 

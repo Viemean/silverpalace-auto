@@ -1,0 +1,14 @@
+[project]
+name = "silverpalace-auto"
+version = "0.1.0"
+description = "SilverPalace auto helper with Linux obs-vkcapture + uinput support"
+requires-python = ">=3.11"
+dependencies = [
+    "mss>=10.2.0 ; sys_platform == 'win32'",
+    "numpy>=2.4.6",
+    "onnxocr-ppocrv6>=0.0.3",
+    "onnxruntime>=1.32.0",
+    "opencv-python>=5.1.0.95",
+    "pillow>=13.0.0",
+    "rapidocr-onnxruntime>=1.4.4",
+]

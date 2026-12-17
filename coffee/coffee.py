@@ -1,19 +1,38 @@
 """SilverPalace 咖啡工坊，适用中文 16:9 界面。F8 停止。"""
 
 import ctypes as c
-from ctypes import wintypes as w
-import re, sys, time, os
+import json, re, socket, sys, time, os
 from pathlib import Path
 import cv2, numpy as np
-from PIL import ImageGrab
 
+IS_LINUX = sys.platform.startswith("linux")
 ROOT = Path(__file__).resolve().parent
 os.chdir(ROOT)
-u = c.windll.user32
-u.SetProcessDPIAware()
+if not IS_LINUX:
+    from ctypes import wintypes as w
+    from PIL import ImageGrab
+    u = c.windll.user32
+    u.SetProcessDPIAware()
+else:
+    w = None
+    u = None
 cv2.setNumThreads(2)
 with np.load("ui.npz", allow_pickle=False) as data:
     UI = dict(data)
+
+
+def _linux_cmd(cmd):
+    with socket.create_connection(("127.0.0.1", 47321), timeout=5) as s:
+        s.sendall(json.dumps(cmd).encode())
+        if cmd.get("op") in ("frame", "raw_frame"):
+            chunks = []
+            while True:
+                buf = s.recv(262144)
+                if not buf:
+                    break
+                chunks.append(buf)
+            return b"".join(chunks)
+        return json.loads(s.recv(65536).decode())
 
 
 def log(*args):
@@ -30,21 +49,47 @@ STOP = ROOT / "stop.flag"      # the GUI creates this file to stop the script
 RUNNING = ROOT / "running.flag"  # exists while the script runs, so the GUI can show its state
 
 
+def _key(vk, scan, down):
+    if IS_LINUX:
+        name = {32: "space", 0x1B: "esc"}.get(vk)
+        if name is None:
+            raise SystemExit(f"不支持的按键：{vk}")
+        r = _linux_cmd({"op": "key", "key": name, "down": bool(down)})
+        if not r.get("ok"):
+            raise SystemExit(f"按键失败：{r.get('err', r)}")
+        return
+    u.keybd_event(vk, scan, 0 if down else 2, 0)
+
+
 def check_stop():
     if STOP.exists():
         raise SystemExit("已停止（界面上点了停止）")
+    if IS_LINUX:
+        return
     if u.GetAsyncKeyState(0x77) & 0x8001:
         raise SystemExit("已停止，按下 F8")
 
 
 def check():
     check_stop()
+    if IS_LINUX:
+        return
     if u.GetForegroundWindow() != h or u.IsIconic(h):
         raise SystemExit("已停止，游戏失去焦点")
 
 
 def screen():
     check()
+    if IS_LINUX:
+        data = _linux_cmd({"op": "raw_frame"})
+        if not data.startswith(b"RAW1") or len(data) < 12:
+            raise SystemExit("无法获取游戏画面，请确认 clicker.py 与游戏均已启动")
+        w_px = int.from_bytes(data[4:8], "little")
+        h_px = int.from_bytes(data[8:12], "little")
+        rgb = np.frombuffer(data, dtype=np.uint8, offset=12).reshape((h_px, w_px, 3))
+        arr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        check()
+        return arr if (w_px, h_px) == (1920, 1080) else cv2.resize(arr, (1920, 1080))
     p = w.POINT()
     u.ClientToScreen(h, c.byref(p))
     x, y = p.x, p.y
@@ -60,6 +105,12 @@ def screen():
 
 def click(x, y):
     check()
+    if IS_LINUX:
+        r = _linux_cmd({"op": "click", "x": int(round(x)), "y": int(round(y))})
+        if not r.get("ok"):
+            raise SystemExit(f"点击失败：{r.get('err', r)}")
+        time.sleep(0.08)
+        return
     r = w.RECT()
     u.GetClientRect(h, c.byref(r))
     p = w.POINT(round(x * r.right / 1920), round(y * r.bottom / 1080))
@@ -167,7 +218,7 @@ def heat(a):
     goal = 289 + loc[1]
     start = time.monotonic()
     check()
-    u.keybd_event(32, 57, 0, 0)
+    _key(32, 57, True)
     try:
         while time.monotonic() - start < 2.8:
             a = screen()
@@ -176,7 +227,7 @@ def heat(a):
             if (a[goal + 18 : goal + 27, 1268:1288, 2] > 140).mean() > 0.55:
                 break
     finally:
-        u.keybd_event(32, 57, 2, 0)
+        _key(32, 57, False)
     log("控制火候", goal, round(dt, 2))
     time.sleep(0.32)
     b = screen()
@@ -207,9 +258,9 @@ def foam(a):
             prev = y
             if abs(y + speed * 0.8 - goal) < 18:
                 check()
-                u.keybd_event(32, 57, 0, 0)
+                _key(32, 57, True)
                 time.sleep(0.055)
-                u.keybd_event(32, 57, 2, 0)
+                _key(32, 57, False)
                 log("牛奶打发", y, goal)
                 time.sleep(0.82)
                 return
@@ -218,34 +269,42 @@ def foam(a):
 
 def run():
     global h
-    h = 0  # skip a File Explorer window on a folder named SilverPalace (same title as the game)
-    for title in ("SilverPalace  ", "SilverPalace"):
-        k = 0
-        while not h:
-            k = u.FindWindowExW(None, k, None, title)
-            if not k:
-                break
-            cls = c.create_unicode_buffer(64)
-            u.GetClassNameW(k, cls, 64)
-            if cls.value not in ("CabinetWClass", "ExploreWClass"):
-                h = k
-    if not h:
-        raise SystemExit("没有找到 SilverPalace 窗口")
-    if u.IsIconic(h):
-        u.ShowWindow(h, 9)
-    u.SetForegroundWindow(h)
-    # Windows 可能拒绝把别的进程窗口切到前台：模拟按一下 Alt 再试，最多等 15 秒（期间也可以手动点一下游戏）
-    for i in range(60):
-        check_stop()
-        if u.GetForegroundWindow() == h:
-            break
-        if i == 4:
-            log("等待游戏窗口到前台，可以点一下游戏窗口")
-        u.keybd_event(0x12, 0, 0, 0)
+    if IS_LINUX:
+        try:
+            st = _linux_cmd({"op": "ping"})
+        except OSError as e:
+            raise SystemExit(f"点击助手 clicker.py 未运行：{e}")
+        if not st.get("vk") or not st.get("ei"):
+            raise SystemExit("未检测到游戏画面或输入通道")
+        h = 1
+    else:
+        h = 0
+        for title in ("SilverPalace  ", "SilverPalace"):
+            k = 0
+            while not h:
+                k = u.FindWindowExW(None, k, None, title)
+                if not k:
+                    break
+                cls = c.create_unicode_buffer(64)
+                u.GetClassNameW(k, cls, 64)
+                if cls.value not in ("CabinetWClass", "ExploreWClass"):
+                    h = k
+        if not h:
+            raise SystemExit("没有找到 SilverPalace 窗口")
+        if u.IsIconic(h):
+            u.ShowWindow(h, 9)
         u.SetForegroundWindow(h)
-        u.keybd_event(0x12, 0, 2, 0)
-        time.sleep(0.25)
-    time.sleep(0.8)
+        for i in range(60):
+            check_stop()
+            if u.GetForegroundWindow() == h:
+                break
+            if i == 4:
+                log("等待游戏窗口到前台，可以点一下游戏窗口")
+            u.keybd_event(0x12, 0, 0, 0)
+            u.SetForegroundWindow(h)
+            u.keybd_event(0x12, 0, 2, 0)
+            time.sleep(0.25)
+        time.sleep(0.8)
     log("开始，F8 停止")
     peak = sys.argv[1:2] == ["peak"]
     # 速刷：反复打日常营业最后一关「理论与实践」，做完前 5 杯就退出经营，拿 1 星领奖（每局 20 体力）
@@ -569,9 +628,9 @@ def run():
                 quits += 1
                 log("速刷：已做", cups, "杯，按 Esc 暂停")
                 check()
-                u.keybd_event(0x1B, 1, 0, 0)
+                _key(0x1B, 1, True)
                 time.sleep(0.06)
-                u.keybd_event(0x1B, 1, 2, 0)
+                _key(0x1B, 1, False)
                 quit_at = now
             continue
         step = 0 if match(a, "beans") > 0.78 else 1 if match(a, "mix") > 0.78 else -1
@@ -617,12 +676,16 @@ def run():
                 raise SystemExit("无法确认选择，已停止")
             log("选择", step, items, got)
             click(*tile(missing[0]))
-            r = w.RECT()
-            u.GetClientRect(h, c.byref(r))
-            p = w.POINT(round(0.7 * r.right), round(0.78 * r.bottom))
-            u.ClientToScreen(h, c.byref(p))
-            check()
-            u.SetCursorPos(p.x, p.y)
+            if IS_LINUX:
+                check()
+                _linux_cmd({"op": "move", "x": round(0.7 * 1920), "y": round(0.78 * 1080)})
+            else:
+                r = w.RECT()
+                u.GetClientRect(h, c.byref(r))
+                p = w.POINT(round(0.7 * r.right), round(0.78 * r.bottom))
+                u.ClientToScreen(h, c.byref(p))
+                check()
+                u.SetCursorPos(p.x, p.y)
             time.sleep(0.115)
             continue
         if match(a, "next") > 0.68 and a[976:1000, 1650:1720, 1].max() > 195:

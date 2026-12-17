@@ -35,7 +35,12 @@ def log(*a):
     except (UnicodeError, OSError, ValueError): pass  # console code page may lack a character  # never log the account UID
     open(LOG, 'a', encoding='utf-8').write(s + '\n')
 
-def stop_key(): return ctypes.windll.user32.GetAsyncKeyState(0x77) & 0x8000  # F8
+def stop_key():
+    if (Path(__file__).resolve().parent / 'card.stop').exists():
+        return True
+    if sys.platform.startswith('linux'):
+        return False
+    return bool(ctypes.windll.user32.GetAsyncKeyState(0x77) & 0x8000)
 
 def save(st): json.dump(st, open(advise.STATE, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 

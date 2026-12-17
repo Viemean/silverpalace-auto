@@ -5,12 +5,17 @@
 """
 
 import ctypes, json, os, re, socket, subprocess, sys, threading, time, tkinter as tk
-from ctypes import wintypes
 from pathlib import Path
+
+IS_LINUX = sys.platform.startswith("linux")
+if not IS_LINUX:
+    from ctypes import wintypes
+else:
+    wintypes = None
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-PY = Path(sys.executable).with_name("python.exe")
+PY = Path(sys.executable) if IS_LINUX else Path(sys.executable).with_name("python.exe")
 FROZEN = getattr(
     sys, "frozen", False
 )  # running as SilverPalace.exe: one exe runs every part (see bottom)
@@ -20,6 +25,8 @@ CARD_LOG, COFFEE_DIR = ROOT / "auto.log", (ROOT if FROZEN else ROOT / "coffee")
 def elevate():
     """The game runs as administrator, so clicks and keys only reach it from an administrator process.
     Ask once when the window opens; without it the helper does not open. Returns True if this process may go on."""
+    if IS_LINUX:
+        return True
     if ctypes.windll.shell32.IsUserAnAdmin():
         return True
     h = ctypes.windll.user32.FindWindowW(None, "SilverPalace 自动助手")
@@ -56,11 +63,11 @@ def sub(mode):
 
 
 COFFEE_LOG = COFFEE_DIR / "coffee.log"
-ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-# own taskbar identity, so Windows shows our icon instead of grouping the window under Python's
-ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-    "SilverPalace.AutoHelper"
-)  # real pixels: sit beside the game, not on it
+if not IS_LINUX:
+    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+        "SilverPalace.AutoHelper"
+    )
 
 from PIL import ImageTk
 from artwork import banner
@@ -75,7 +82,7 @@ MUTED = "#a1b1b4"
 GOLD = "#e7c78c"
 GREEN = "#76ddbe"
 RED = "#ff9587"
-FONT = "Microsoft YaHei UI"
+FONT = "Noto Sans CJK SC" if IS_LINUX else "Microsoft YaHei UI"
 
 
 def font(size, bold=False, family=FONT):
@@ -103,7 +110,27 @@ def find_game(u):
     return 0
 
 
+def clicker_ping():
+    try:
+        with socket.create_connection(("127.0.0.1", 47321), timeout=0.25) as s:
+            s.sendall(b'{"op":"ping"}')
+            return json.loads(s.recv(4096).decode())
+    except (ValueError, OSError):
+        return None
+
+
 def game_status():
+    if IS_LINUX:
+        r = clicker_ping()
+        if not r or not r.get("ok"):
+            return False, "助手未启动"
+        if not r.get("vk"):
+            return False, "未检测到游戏画面"
+        if not r.get("ei"):
+            return False, "未检测到 /dev/uinput 输入权限"
+        box = r.get("box") or {}
+        w, h = int(box.get("width", 0)), int(box.get("height", 0))
+        return (w, h) == (1920, 1080), f"{w} × {h}"
     u = ctypes.windll.user32
     h = find_game(u)
     if not h:
@@ -116,12 +143,8 @@ def game_status():
 
 
 def clicker_up():
-    try:
-        with socket.create_connection(("127.0.0.1", 47321), timeout=0.18) as s:
-            s.sendall(b'{"op":"ping"}')
-            return bool(json.loads(s.recv(4096)).get("ok"))
-    except (ValueError, OSError):
-        return False
+    r = clicker_ping()
+    return bool(r and r.get("ok"))
 
 
 def tail(path, n=400):
@@ -134,9 +157,19 @@ def tail(path, n=400):
 
 
 def pid_alive(pid):
-    k = ctypes.windll.kernel32
     if pid <= 0:
         return False
+    if IS_LINUX:
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+    k = ctypes.windll.kernel32
     k.OpenProcess.restype = wintypes.HANDLE
     h = k.OpenProcess(0x100000, False, pid)
     if not h:
@@ -389,21 +422,30 @@ class App(tk.Tk):
         self.minsize(504, 640)
         self.geometry(self.place())
         self.protocol("WM_DELETE_WINDOW", self.close)
-        ico = next(
-            (p for p in (ROOT / "icon.ico", ROOT / "icon_public.ico") if p.exists()),
-            None,
-        )
-        if ico:
-            self.iconbitmap(default=str(ico))
-        try:
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                ctypes.windll.user32.GetParent(self.winfo_id()),
-                20,
-                ctypes.byref(ctypes.c_int(1)),
-                4,
+        if IS_LINUX:
+            png = ROOT / "icon_public.png"
+            if png.exists():
+                try:
+                    self._icon_img = tk.PhotoImage(file=str(png))
+                    self.iconphoto(True, self._icon_img)
+                except Exception:
+                    pass
+        else:
+            ico = next(
+                (p for p in (ROOT / "icon.ico", ROOT / "icon_public.ico") if p.exists()),
+                None,
             )
-        except Exception:
-            pass
+            if ico:
+                self.iconbitmap(default=str(ico))
+            try:
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    ctypes.windll.user32.GetParent(self.winfo_id()),
+                    20,
+                    ctypes.byref(ctypes.c_int(1)),
+                    4,
+                )
+            except Exception:
+                pass
 
         def row(parent=self, bg=BG, pad=0, top=0):
             r = tk.Frame(parent, bg=bg)
@@ -518,7 +560,7 @@ class App(tk.Tk):
         footer.pack(side="bottom", fill="x")
         self.foot = label(footer, "", 13, MUTED)
         self.foot.pack(side="left", padx=22, pady=10)
-        self.hint = label(footer, "F8  停止", 13, GOLD, True)
+        self.hint = label(footer, "F7 开始  ·  F8 停止" if IS_LINUX else "F8  停止", 13, GOLD, True)
         self.hint.pack(side="right", padx=22)
         self.log = tk.Text(
             main,
@@ -543,14 +585,62 @@ class App(tk.Tk):
             self.log.tag_configure(c, foreground=c)
         self.toast_label = label(self, "", 14, BG, True)
         self.toast_label.config(bg=GOLD, padx=14, pady=10)
+        self._hotkeys = None
+        self._hotkey_q = []
         self.show("card")
+        if IS_LINUX and not self.demo:
+            if not clicker_up():
+                try:
+                    subprocess.Popen(
+                        globals()["sub"]("clicker"),
+                        cwd=str(ROOT),
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                except OSError:
+                    pass
+            try:
+                from linux_uinput import GlobalHotkeyListener, KEY_F7, KEY_F8
+
+                def _on_f8():
+                    try:
+                        (ROOT / "card.stop").touch()
+                        (COFFEE_DIR / "stop.flag").write_text("stop")
+                    except OSError:
+                        pass
+                    self._hotkey_q.append("stop")
+
+                self._hotkeys = GlobalHotkeyListener(
+                    {
+                        KEY_F7: lambda: self._hotkey_q.append("start"),
+                        KEY_F8: _on_f8,
+                    }
+                )
+                self._hotkeys.start()
+                self.after(100, self._poll_hotkeys)
+            except OSError:
+                pass
         self.tick()
         if self.demo:
             self.title("SilverPalace 自动助手 · 只读预览")
 
+    def _poll_hotkeys(self):
+        while self._hotkey_q:
+            act_name = self._hotkey_q.pop(0)
+            if act_name == "start":
+                self.start()
+            elif act_name == "stop":
+                self.stop()
+        self.after(100, self._poll_hotkeys)
+
     def place(self):
-        r = wintypes.RECT()
-        ctypes.windll.user32.SystemParametersInfoW(48, 0, ctypes.byref(r), 0)
+        if IS_LINUX:
+            sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+            right, bottom = sw, sh
+        else:
+            r = wintypes.RECT()
+            ctypes.windll.user32.SystemParametersInfoW(48, 0, ctypes.byref(r), 0)
+            right, bottom = r.right, r.bottom
         try:
             w, h, x, y = map(
                 int,
@@ -558,15 +648,17 @@ class App(tk.Tk):
                     r"(\d+)x(\d+)\+(\d+)\+(\d+)", self.WIN_FILE.read_text()
                 ).groups(),
             )
-            if w >= 504 and h >= 640 and x + w <= r.right and y + h <= r.bottom:
+            if w >= 504 and h >= 640 and x + w <= right and y + h <= bottom:
                 return f"{w}x{h}+{x}+{y}"
         except Exception:
             pass
-        w = min(580, r.right - 25)
-        h = min(810, r.bottom - 65)
-        return f"{w}x{h}+{r.right-w-18}+24"
+        w = min(580, right - 25)
+        h = min(810, bottom - 65)
+        return f"{w}x{h}+{max(0, right-w-18)}+24"
 
     def close(self):
+        if getattr(self, "_hotkeys", None) is not None:
+            self._hotkeys.stop()
         if self.state() == "normal" and not self.demo:
             try:
                 self.WIN_FILE.write_text(self.geometry())
@@ -632,7 +724,7 @@ class App(tk.Tk):
 
         ok, desc = game_status()
         info = (
-            "游戏窗口    " + desc + ("   ✓" if ok else "   ·  游戏画面需为 1920 × 1080")
+            "游戏窗口    " + desc + ("   ✓" if ok else "   ·  需要 1920 × 1080 客户区")
         )
         info += "\n点击助手    " + (
             "已连接" if self.link else "开始竞秘时请求管理员权限"
@@ -647,7 +739,10 @@ class App(tk.Tk):
     def open_log(self, event):
         path = CARD_LOG if self.page == "card" else COFFEE_LOG
         if path.is_file():
-            os.startfile(path)
+            if IS_LINUX:
+                subprocess.Popen(["xdg-open", str(path)])
+            else:
+                os.startfile(path)
         else:
             self.toast("首次运行后生成日志")
 
@@ -740,21 +835,29 @@ class App(tk.Tk):
         try:
             if self.page == "card":
                 if not clicker_up():
-                    exe, args = (
-                        (sys.executable, "clicker")
-                        if FROZEN
-                        else (
-                            str(PY.with_name("pythonw.exe")),
-                            f'-I "{ROOT / "clicker.py"}"',
+                    if IS_LINUX:
+                        subprocess.Popen(
+                            sub("clicker"),
+                            cwd=str(ROOT),
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
                         )
-                    )
-                    if (
-                        ctypes.windll.shell32.ShellExecuteW(
-                            None, "runas", exe, args, str(ROOT), 1
+                    else:
+                        exe, args = (
+                            (sys.executable, "clicker")
+                            if FROZEN
+                            else (
+                                str(PY.with_name("pythonw.exe")),
+                                f'-I "{ROOT / "clicker.py"}"',
+                            )
                         )
-                        <= 32
-                    ):
-                        raise OSError("没有启动：管理员权限被取消。点击助手需要管理员权限，弹窗时请点「是」")
+                        if (
+                            ctypes.windll.shell32.ShellExecuteW(
+                                None, "runas", exe, args, str(ROOT), 1
+                            )
+                            <= 32
+                        ):
+                            raise OSError("没有启动：管理员权限被取消。点击助手需要管理员权限，弹窗时请点「是」")
                     self.toast("正在启动点击助手…")
                     self.until = time.monotonic() + 18
                     self.after(350, self.wait_helper)
@@ -762,22 +865,33 @@ class App(tk.Tk):
                 self.launch_card()
             else:
                 (COFFEE_DIR / "stop.flag").unlink(missing_ok=True)
-                suffix = {"peak": " peak", "fast": " fast"}.get(self.mode.get(), "")
-                exe, args = (
-                    (sys.executable, "coffee" + suffix)
-                    if FROZEN
-                    else (
-                        str(PY.with_name("pythonw.exe")),
-                        f'-B "{COFFEE_DIR / "coffee.py"}"' + suffix,
+                if IS_LINUX:
+                    cmd = [str(PY), "-B", str(COFFEE_DIR / "coffee.py")]
+                    if self.mode.get() in ("peak", "fast"):
+                        cmd.append(self.mode.get())
+                    subprocess.Popen(
+                        cmd,
+                        cwd=str(COFFEE_DIR),
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
                     )
-                )
-                if (
-                    ctypes.windll.shell32.ShellExecuteW(
-                        None, "runas", exe, args, str(COFFEE_DIR), 1
+                else:
+                    suffix = {"peak": " peak", "fast": " fast"}.get(self.mode.get(), "")
+                    exe, args = (
+                        (sys.executable, "coffee" + suffix)
+                        if FROZEN
+                        else (
+                            str(PY.with_name("pythonw.exe")),
+                            f'-B "{COFFEE_DIR / "coffee.py"}"' + suffix,
+                        )
                     )
-                    <= 32
-                ):
-                    raise OSError("没有启动：管理员权限被取消。咖啡脚本需要管理员权限，弹窗时请点「是」")
+                    if (
+                        ctypes.windll.shell32.ShellExecuteW(
+                            None, "runas", exe, args, str(COFFEE_DIR), 1
+                        )
+                        <= 32
+                    ):
+                        raise OSError("没有启动：管理员权限被取消。咖啡脚本需要管理员权限，弹窗时请点「是」")
                 self.pending = time.monotonic() + 6
                 pos, deadline = self.log_size(COFFEE_LOG), time.monotonic() + 40
                 self.after(12000, lambda: self.check_coffee(pos, deadline))
@@ -816,14 +930,15 @@ class App(tk.Tk):
             args.append("--classic")
         pos = self.log_size(CARD_LOG)
         with open(ROOT / "pilot_run.txt", "a", encoding="utf8") as out:
-            self.proc = subprocess.Popen(
-                args,
+            popen_kw = dict(
                 cwd=str(ROOT),
-                creationflags=subprocess.CREATE_NO_WINDOW,
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 env={**os.environ, "PYTHONIOENCODING": "utf-8:replace", "PYTHONUTF8": "1"},
             )
+            if not IS_LINUX:
+                popen_kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+            self.proc = subprocess.Popen(args, **popen_kw)
         self.after(8000, lambda p=self.proc: self.check_card(p, pos))
 
     def stop(self):
@@ -911,7 +1026,7 @@ class App(tk.Tk):
                 else (
                     "运行时请勿移动鼠标或最小化游戏"
                     if ready
-                    else "请打开中文版游戏，游戏画面分辨率设为 1920 × 1080"
+                    else "请打开中文版游戏，客户区设为 1920 × 1080"
                 )
             )
         )
@@ -1025,10 +1140,16 @@ if __name__ == "__main__":
 
             im = Image.new("RGB", (400, 120), "white")
             try:
-                font = ImageFont.truetype("msyh.ttc", 40)
+                font = ImageFont.truetype(
+                    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc" if IS_LINUX else "msyh.ttc",
+                    40,
+                )
                 sample = "竞秘成功 1234"
-            except OSError:  # Windows build runners may lack Chinese fonts
-                font = ImageFont.truetype("arial.ttf", 40)
+            except OSError:
+                try:
+                    font = ImageFont.truetype("arial.ttf", 40)
+                except OSError:
+                    font = ImageFont.load_default(size=40)
                 sample = "Score 1234"
             ImageDraw.Draw(im).text(
                 (20, 30),
@@ -1084,22 +1205,35 @@ if __name__ == "__main__":
     else:
         if "--preview" not in sys.argv and not elevate():  # not administrator: an elevated copy was started (or refused)
             sys.exit()
-        u = (
-            ctypes.windll.user32
-        )  # one window only: a second launch just brings the open one forward
-        ctypes.windll.kernel32.CreateMutexW(None, False, "SilverPalaceAutoHelper")
-        if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-            h = u.FindWindowW(None, "SilverPalace 自动助手")
-            if h:
-                u.ShowWindow(h, 9)
-                u.SetForegroundWindow(h)
-            sys.exit()
+        _app_lock = None
+        if IS_LINUX:
+            import fcntl
+            _app_lock = open(ROOT / "app.lock", "a+")
+            try:
+                fcntl.flock(_app_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                _app_lock.close()
+                sys.exit()
+        else:
+            u = (
+                ctypes.windll.user32
+            )  # one window only: a second launch just brings the open one forward
+            ctypes.windll.kernel32.CreateMutexW(None, False, "SilverPalaceAutoHelper")
+            if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+                h = u.FindWindowW(None, "SilverPalace 自动助手")
+                if h:
+                    u.ShowWindow(h, 9)
+                    u.SetForegroundWindow(h)
+                sys.exit()
         try:
             App().mainloop()
-        except Exception:  # windowed exe has no console: leave the reason in a file
+        except Exception:
             import traceback
 
-            (Path(os.environ.get("TEMP", ".")) / "sp_gui_error.txt").write_text(
+            (Path(tempfile.gettempdir()) / "sp_gui_error.txt").write_text(
                 traceback.format_exc(), encoding="utf-8"
             )
             raise
+        finally:
+            if _app_lock is not None:
+                _app_lock.close()

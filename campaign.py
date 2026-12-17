@@ -20,7 +20,13 @@ def click(x, y, wait=4):
 def nap(s):  # a watchdog kick during a pause must not kill the run
     try: time.sleep(s)
     except KeyboardInterrupt: pass
-def f8(): return (root / "card.stop").exists() or ctypes.windll.user32.GetAsyncKeyState(0x77) & 0x8001
+IS_LINUX = sys.platform.startswith("linux")
+def f8():
+    if (root / "card.stop").exists():
+        return True
+    if IS_LINUX:
+        return False
+    return bool(ctypes.windll.user32.GetAsyncKeyState(0x77) & 0x8001)
 
 def stamina(ls):
     for item in ls:
@@ -58,6 +64,26 @@ def watchdog():
 
 def main():
     pilot.ENHANCED = '--classic' not in sys.argv
+    if IS_LINUX:
+        import fcntl
+        lock_file = open(root / 'campaign.lock', 'a+')
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock_file.close()
+            return log('STOP 无法独占竞秘任务')
+        pid = root / 'campaign.pid'
+        try:
+            (root / 'card.stop').unlink(missing_ok=True)
+            pid.write_text(str(os.getpid()))
+            _main()
+        finally:
+            pid.unlink(missing_ok=True)
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            finally:
+                lock_file.close()
+        return
     kernel = ctypes.windll.kernel32
     kernel.CreateMutexW.restype = ctypes.c_void_p
     mutex = kernel.CreateMutexW(None, False, r'Local\SilverPalaceCampaign')

@@ -90,9 +90,23 @@ def cmd_go(btn, idx, wait):
     lines, _ = look.look(); s, t = status(lines)
     print('结果', json.dumps(s, ensure_ascii=False)); print('文字', t[:300])
 
+def _font(size):
+    from PIL import ImageFont
+    for name in (
+        'arial.ttf',
+        '/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc',
+        '/usr/share/fonts/TTF/DejaVuSans.ttf',
+    ):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            pass
+    return ImageFont.load_default(size=size)
+
+
 def read_num(box, grab=True):
     """OCR a number inside box (client px) of the last/new shot; padded with a word for context."""
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw
     if grab: capture.grab(SHOT)
     p = os.path.join(tempfile.gettempdir(), 'sp_num.png')
     raw = Image.open(SHOT).crop(box); raw.save(p)  # OCR reads the bare crop best; padding with 'Gold' adds stray digits
@@ -101,7 +115,7 @@ def read_num(box, grab=True):
     im = raw.convert('L')
     im = im.point(lambda v: 0 if v > 150 else 255); im = im.resize((im.width * 2, im.height * 2))
     cv = Image.new('L', (im.width + 340, max(160, im.height + 40)), 255); cv.paste(im, (320, 20))
-    ImageDraw.Draw(cv).text((20, 50), 'Gold', fill=0, font=ImageFont.truetype('arial.ttf', 56)); cv.save(p)
+    ImageDraw.Draw(cv).text((20, 50), 'Gold', fill=0, font=_font(56)); cv.save(p)
     d = re.sub(r'\D', '', ' '.join(l['t'] for l in look.ocr(p, 'en-US')))
     return int(d) if d else None
 
@@ -112,13 +126,13 @@ def money():
     d = re.sub(r'\D', '', ' '.join(l['t'] for l in look.ocr(p, 'en-US')))
     if d: return int(d)
     src = src.convert('L')
-    from PIL import ImageDraw, ImageFont, ImageOps
+    from PIL import ImageDraw, ImageOps
     variants = [(150, 2), (100, 2), (190, 1.5), (None, 2)]  # one digit style can defeat a single preprocessing: try several
     for th, sc in variants:
         im = ImageOps.invert(src) if th is None else src.point(lambda v, th=th: 0 if v > th else 255)
         im = im.resize((int(100 * sc), int(54 * sc)), Image.LANCZOS)
         cv = Image.new('L', (700, 200), 255); cv.paste(im, (320, (200 - im.height) // 2))  # OCR needs context text
-        ImageDraw.Draw(cv).text((20, 60), 'Gold', fill=0, font=ImageFont.truetype('arial.ttf', 56)); cv.save(p)
+        ImageDraw.Draw(cv).text((20, 60), 'Gold', fill=0, font=_font(56)); cv.save(p)
         d = re.sub(r'\D', '', ' '.join(l['t'] for l in look.ocr(p, 'en-US')))
         if d: return int(d)
     return read_num((342,38,420,88),False)
