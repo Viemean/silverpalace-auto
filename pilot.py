@@ -128,7 +128,8 @@ def hand(st,ls):
             or [c['card'] for c in again]!=cards):
         raise SystemExit('手牌变化')
     st['selecting']=True;save(st)
-    game.select(idx, before=again)
+    # 暂回退至 v1.0.16 高度校验，规避 v1.0.17 多张连抬时 checked_selection 误报无法确认
+    game.select(idx)
     st.pop('selecting')
     if action=='play':
         click(*game.PLAY_BTN,.2)
