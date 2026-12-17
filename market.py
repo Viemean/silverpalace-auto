@@ -20,7 +20,7 @@ def should_reroll(st, money, turn, count_known=True, refreshed=False):
         return True
     progress = re.fullmatch(r'([0-9]+)/([0-9]+)', st.get('cur_round') or '')
     # 知情者不足 3 个且回合 >= 3 时，余额 >= 14 允许应急刷新 1 次，满 3 个恢复默认刷新门槛
-    if progress and len(st['knowers']) < 3 and int(progress[1]) >= 3 and turn == 0 and money >= 14:
+    if progress and count_known and len(st['knowers']) < 3 and int(progress[1]) >= 3 and turn == 0 and money >= 14:
         return True
     if not st.get('offline_eval') or refreshed or not count_known or money < 15:
         return False

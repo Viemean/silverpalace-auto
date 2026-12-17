@@ -24,6 +24,7 @@ class ExtraTests(unittest.TestCase):
 
     def test_experimental_only(self):
         ls=simulate.screen(self.shop)
+        # 同乐之冠已纳入正式白名单
         self.assertTrue(market.offers(self.st,ls))
         before=deepcopy(self.st)
         self.assertIsNone(pick(self.st,self.shop,3,3,'wide'))
