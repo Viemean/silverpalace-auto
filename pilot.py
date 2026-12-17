@@ -76,7 +76,13 @@ def hand(st,ls):
         return
     a,h=game.hand()
     expected=hand_size(ls)
+    reset_btn=next((l for l in ls if l['t'].strip()=='重置' and abs(l['cx']-350)<65 and abs(l['cy']-810)<40),None)
     if not confident(h,expected):
+        # 若因残留抬起牌导致识别不确定，先自动点一次重置落回再读
+        if reset_btn and any(c['selected'] for c in h) and st.get('reset_tried',0)<2:
+            st['reset_tried']=st.get('reset_tried',0)+1;st['unsure']=0;save(st)
+            log('检测到残留抬起牌，点击重置后重新识别')
+            click(reset_btn['cx'],reset_btn['cy']);return
         st['unsure']=st.get('unsure',0)+1  # cards still dealing in: re-read a few times before giving up
         if st['unsure']<8:time.sleep(.8);return
         log('手牌识别',len(h),'界面张数',expected,'低置信位置',
@@ -84,7 +90,13 @@ def hand(st,ls):
              if c['rank_conf']<.8 or c['suit_conf']<.6])
         raise SystemExit('手牌不确定')
     st['unsure']=0
-    if any(c['selected'] for c in h):raise SystemExit('已选牌，检查状态')
+    if any(c['selected'] for c in h):
+        if reset_btn and st.get('reset_tried',0)<2:
+            st['reset_tried']=st.get('reset_tried',0)+1;save(st)
+            log('检测到已选牌残留，点击重置后重新识别')
+            click(reset_btn['cx'],reset_btn['cy']);return
+        raise SystemExit('已选牌，检查状态')
+    st['reset_tried']=0
     cards=[c['card'] for c in h]
     if st.get('cur_round')!=rnd:
         st.update(cur_round=rnd,disc=st['max_disc'],plays=st['max_plays'],pred=0,seen=[])
@@ -128,8 +140,7 @@ def hand(st,ls):
             or [c['card'] for c in again]!=cards):
         raise SystemExit('手牌变化')
     st['selecting']=True;save(st)
-    # 暂回退至 v1.0.16 高度校验，规避 v1.0.17 多张连抬时 checked_selection 误报无法确认
-    game.select(idx)
+    game.select(idx, before=again)
     st.pop('selecting')
     if action=='play':
         click(*game.PLAY_BTN,.2)

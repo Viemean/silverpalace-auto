@@ -146,16 +146,18 @@ def read_hand(a):
             g = glyph(a, l, t)
             ranks[l, t] = rank(g, tpls) if g.shape == GLYPH else ('?', 0)
         return ranks[l, t]
-    # Nine and ten cards occupy the same tray. Compare the rank glyphs
-    # at both spacings before deciding which cards are raised.
+    # 9 张及以上手牌共用同一托盘宽度，按点数模板平均匹配度择优确定张数（支持 11~12 张手牌）
     if len(cs) == 9:
-        ten = _layout(band, 10)
         # Compare all interiors even during a deal, when only a few
         # corners may be visible. Shared positions use cached scores.
         def quality(layout):
             return sum(at(*pos)[1] for pos in layout) / len(layout)
-        if quality(ten) > quality(cs):
-            cs = ten
+        best_q = quality(cs)
+        for cand_n in (10, 11, 12):
+            cand = _layout(band, cand_n)
+            q = quality(cand)
+            if q > best_q:
+                cs, best_q = cand, q
     cs = _check_raised(a, band, cs, at)
     base = max(t for l, t in cs) if cs else 0
     raised = any(base - t > 15 for l, t in cs)
@@ -188,12 +190,13 @@ def checked_selection(a, current, before, *, tpls=None):
         top = now['y'] - 90
         expected = old['card']
         left = now['x'] - CW // 2
+        old_left = old['x'] - CW // 2
 
         def matches(y):
-            # Raised cards expand slightly, shifting the left corner a few pixels.
-            xs = (left, old['x'] - CW // 2, left - 5, left + 5)
+            # 抬起放大可能导致首尾牌拉宽 span 使 left 偏移，优先以未抬起时的 old_left 为锚点核对角标
+            xs = (old_left, left, old_left - 5, old_left + 5, old_left - 9, old_left + 9)
             for x in dict.fromkeys(xs):
-                if x == left and y == top:
+                if x == left and y == top and abs(left - old_left) <= 2:
                     r, score = now['card'][0], now['rank_conf']
                 else:
                     g = glyph(a, x, y)
@@ -208,10 +211,10 @@ def checked_selection(a, current, before, *, tpls=None):
                         r, score = rank(g, tpls)
                 if score >= .8 and r == expected[0]:
                     # Overlap can obscure the suit. A clear contradiction is unsafe.
-                    if y == top:
+                    if y == top and abs(left - old_left) <= 2:
                         s, confidence = now['card'][-1], now['suit_conf']
                     else:
-                        s, confidence = suit(a, left, y)
+                        s, confidence = suit(a, old_left, y)
                     return confidence < .6 or s == expected[1]
             return False
 
