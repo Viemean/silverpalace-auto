@@ -193,8 +193,8 @@ def checked_selection(a, current, before, *, tpls=None):
         old_left = old['x'] - CW // 2
 
         def matches(y):
-            # 抬起放大可能导致首尾牌拉宽 span 使 left 偏移，优先以未抬起时的 old_left 为锚点核对角标
-            xs = (old_left, left, old_left - 5, old_left + 5, old_left - 9, old_left + 9)
+            # 抬起放大（约 1.14x）会使单牌左右各外扩约 8px，连抬时左上角可偏离 old_left 达 12px
+            xs = (old_left, left, old_left - 5, old_left + 5, old_left - 9, old_left + 9, old_left - 12, old_left + 12)
             for x in dict.fromkeys(xs):
                 if x == left and y == top and abs(left - old_left) <= 2:
                     r, score = now['card'][0], now['rank_conf']
