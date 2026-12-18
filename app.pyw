@@ -411,7 +411,8 @@ class App(tk.Tk):
         self.restart_timer = None
         self.first = True
         self.mode = tk.StringVar(value="daily")
-        self.enhanced = tk.BooleanVar(value=True)
+        self.enhanced = tk.BooleanVar(value=False)
+        self.verify_selection = tk.BooleanVar(value=True)
         self.rewards = tk.BooleanVar(value=True)
         self.log_key = None
         self.demo = "--preview" in sys.argv
@@ -497,7 +498,7 @@ class App(tk.Tk):
         self.controls = []
         self.strategy_row = tk.Frame(main, bg=BG)
         self.smart = tk.Checkbutton(
-            self.strategy_row, text="新策略（推荐）", variable=self.enhanced,
+            self.strategy_row, text="新策略（测试）", variable=self.enhanced,
             command=self.update_strategy_hint,
         )
         self.smart.pack(side="left")
@@ -516,7 +517,11 @@ class App(tk.Tk):
             variable=self.rewards,
             command=self.refresh,
         )
-        for c in [self.reward, self.smart, *self.controls]:
+        self.verify = tk.Checkbutton(
+            self.settings, text="选牌校验", variable=self.verify_selection,
+            command=self.refresh,
+        )
+        for c in [self.reward, self.smart, self.verify, *self.controls]:
             c.config(
                 bg=BG,
                 selectcolor=CARD,
@@ -679,9 +684,9 @@ class App(tk.Tk):
         for k, (lbl, line) in self.tabs.items():
             lbl.config(fg=GOLD if key == k else MUTED)
             line.config(bg=GOLD if key == k else BG)
-        for c in (self.reward, self.reward_hint, *self.controls):
+        for c in (self.reward, self.reward_hint, self.verify, *self.controls):
             c.pack_forget()
-        for c in ([self.reward, self.reward_hint] if key == "card" else self.controls):
+        for c in ([self.reward, self.reward_hint, self.verify] if key == "card" else self.controls):
             c.pack(side="left", padx=(0, 13))
         if key == "card":
             self.coffee_hint.pack_forget()
@@ -700,7 +705,7 @@ class App(tk.Tk):
 
     def update_strategy_hint(self):
         self.strategy_hint.config(text=(
-            "部分对局可能不如旧策略" if self.enhanced.get() else "当前使用旧策略"
+            "满槽时可能自动卖卡" if self.enhanced.get() else "旧策略打不过时再试"
         ))
 
     def compare_strategies(self):
@@ -708,14 +713,12 @@ class App(tk.Tk):
 
         messagebox.showinfo(
             "新策略 · 离线模拟胜率",
-            "建议先勾选新策略。它会推演后续抽牌，尽量少出几手，"
-            "并优先升级常用牌型。想用旧打法时，取消勾选即可。\n\n"
-            "每关用相同的 600 组牌局做配对模拟\n"
-            "以下为实验对照组 → 新策略原型\n\n"
-            "阿芙 III　　  40.0% → 48.0%（提高 8 个百分点）\n"
-            "红蔷薇 VIII　76.3% → 83.3%（提高 7 个百分点）\n\n"
-            "这些是离线模拟结果，实机胜率尚未验证。实验对照组与"
-            "取消勾选后的旧策略不同，实际提升可能有差异，部分对局也可能由胜转负。",
+            "默认使用旧策略。遇到打不过的关卡时，可以勾选新策略试试。"
+            "E_s 会评估补牌和知情者搭配。14 回合关卡满槽时可能自动卖出知情者换卡，出售后无法撤销。\n\n"
+            "每关 600 组配对模拟（默认旧策略 → E_s 研究版）\n"
+            "阿芙 III　　  36.7% → 64.2%\n"
+            "红蔷薇 VIII　72.0% → 94.0%\n\n"
+            "模拟结果不代表实际胜率。发布版增加了卖卡保护和同分带牌调整，部分对局仍可能由胜转负。",
             parent=self,
         )
 
@@ -926,8 +929,9 @@ class App(tk.Tk):
         if self.card_active() or coffee_running():
             return self.note("没有启动：已有任务在运行，请先停止")
         args = sub("card") + (["--rewards"] if self.rewards.get() else [])
-        if not self.enhanced.get():
-            args.append("--classic")
+        args.append("--enhanced" if self.enhanced.get() else "--classic")
+        if not self.verify_selection.get():
+            args.append("--skip-selection-check")
         pos = self.log_size(CARD_LOG)
         with open(ROOT / "pilot_run.txt", "a", encoding="utf8") as out:
             popen_kw = dict(
@@ -1009,8 +1013,11 @@ class App(tk.Tk):
         )
         if card:
             start_title = "开始竞秘"
+            self.reward_hint.config(text="每次 5 行程，不补充")
+            self.verify.config(fg=TEXT if self.verify_selection.get() else GOLD)
             mode = "自动领奖" if self.rewards.get() else "跳过领奖"
-            caption = "逐关挑战，通关后切换角色"
+            caption = ("逐关挑战，通关后切换角色" if self.verify_selection.get()
+                       else "已关闭选牌校验，漏点可能导致出错牌")
         else:
             mode, _, caption = COFFEE_MODES[self.mode.get()]
             start_title = ("开始" if self.mode.get() == "daily" else "开始循环 · ") + mode
@@ -1030,7 +1037,7 @@ class App(tk.Tk):
                 )
             )
         )
-        for c in [self.reward, self.smart, *self.controls]:
+        for c in [self.reward, self.smart, self.verify, *self.controls]:
             c.config(state="disabled" if running or self.busy else "normal")
         for m in self.mode_cards:
             m.set(not (running or self.busy))

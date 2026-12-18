@@ -4,7 +4,7 @@ so logs, progress and settings persist (a plain onefile build would lose them in
 import ctypes, os, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
-VER = '1.0.17'
+VER = '1.0.20'
 home = Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'SilverPalace'
 base = home / VER
 exe = base / 'SilverPalace' / 'SilverPalace.exe'

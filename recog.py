@@ -152,12 +152,27 @@ def read_hand(a):
         # corners may be visible. Shared positions use cached scores.
         def quality(layout):
             return sum(at(*pos)[1] for pos in layout) / len(layout)
-        best_q = quality(cs)
-        for cand_n in (10, 11, 12):
-            cand = _layout(band, cand_n)
-            q = quality(cand)
-            if q > best_q:
-                cs, best_q = cand, q
+        ten = _layout(band, 10)
+        if quality(ten) > quality(cs):
+            cs = ten
+        # Extra hand slots (e.g. 特权) compress the same tray. Only change
+        # spacing on a flat hand with every new corner independently legible.
+        # During selection the confirmed count below takes precedence.
+        if min(at(*p)[1] for p in cs) < .8:
+            for count in (11, 12):
+                candidate = _layout(band, count)
+                if (all(803 <= y <= 814 for _, y in candidate)
+                        and all(at(*p)[1] >= .8 for p in candidate)
+                        and all(suit(a, *p)[1] >= .6 for p in candidate)):
+                    cs = candidate
+                    break
+            else:
+                # At the wrong spacing even a raised card may be missed.
+                # Retain the last confirmed layout only if it shows movement.
+                if LAST_N[0] in (11, 12):
+                    candidate = _layout(band, LAST_N[0])
+                    if any(y < 790 for _, y in candidate):
+                        cs = candidate
     cs = _check_raised(a, band, cs, at)
     base = max(t for l, t in cs) if cs else 0
     raised = any(base - t > 15 for l, t in cs)
@@ -173,13 +188,59 @@ def read_hand(a):
                         selected=bool(base - t > 15)))
     return res
 
+def edge_selection(a, before):
+    """Which confirmed cards are raised, from the strip just above each card's lower edge (old y + 56..64,
+    x - 10..x + 20: the part of card i that its right neighbour never covers). A card in place shows white
+    there; a raised card shows the table. Measured live on an 11-card hand: 0.72-1.00 white in place,
+    0.00 raised. Anything in between (a card still moving) -> None, rescan."""
+    out = set()
+    for i, old in enumerate(before, 1):
+        if old['selected']:
+            return None
+        band = a[old['y'] + 56:old['y'] + 64, old['x'] - 10:old['x'] + 20]
+        if band.shape[:2] != (8, 30):
+            return None
+        white = np.all(band > 200, axis=2).mean()
+        if white < .1:
+            out.add(i)
+        elif white < .6:
+            return None
+    return out
+
+
 def checked_selection(a, current, before, *, tpls=None):
+    """Corner check (_checked_selection). Only when the hand reader lost the layout (raised cards of a big
+    hand overlap: a different card count, or cards found away from their confirmed places) each card's lower
+    edge decides instead (edge_selection). In a tight hand the lower edge must also agree with the reader's
+    raised flags. Every other doubt of the corner check stays a None."""
+    got = _checked_selection(a, current, before, tpls=tpls)
+    if got is LOST:
+        return edge_selection(a, before)
+    if got is None and before and len(before) >= 2 and before[1]['x'] - before[0]['x'] < 100 \
+            and len(current) == len(before) and a.shape[:2] == GLYPH_FRAME:
+        # Tight hand (pitch < 100 px, raised cards 126 px wide): a raised card's corner can be covered by the
+        # next raised card, so its rank cannot be read. Accept only when two independent signals agree:
+        # the reader's raised flags and each card's lower edge.
+        edge = edge_selection(a, before)
+        if edge is not None and edge == {i for i, c in enumerate(current, 1) if c['selected']}:
+            return edge
+    return got
+
+
+LOST = object()          # _checked_selection: the reader lost the hand layout
+
+
+def _checked_selection(a, current, before, *, tpls=None):
     """Verify vertical movement against the confirmed hand, never the desired move.
 
     Return None on an ambiguous frame. The caller must then rescan without clicking.
     """
-    if not before or len(current) != len(before) or a.shape[:2] != GLYPH_FRAME:
+    if not before or a.shape[:2] != GLYPH_FRAME:
         return None
+    if len(current) != len(before):
+        return LOST
+    if any(abs(o['x'] - n['x']) > 12 for o, n in zip(before, current)) and not any(o['selected'] for o in before):
+        return LOST
     if tpls is None:
         tpls = templates()
     selected = set()
@@ -194,7 +255,9 @@ def checked_selection(a, current, before, *, tpls=None):
 
         def matches(y):
             # 抬起放大（约 1.14x）会使单牌左右各外扩约 8px，连抬时左上角可偏离 old_left 达 12px
-            xs = (old_left, left, old_left - 5, old_left + 5, old_left - 9, old_left + 9, old_left - 12, old_left + 12)
+            xs = (old_left, left, old_left - 5, old_left + 5, old_left - 8)
+            if y < normal - 15:
+                xs += (old_left - 12, old_left + 12)
             for x in dict.fromkeys(xs):
                 if x == left and y == top and abs(left - old_left) <= 2:
                     r, score = now['card'][0], now['rank_conf']
@@ -220,11 +283,26 @@ def checked_selection(a, current, before, *, tpls=None):
 
         if abs(normal - top) <= 15:
             if not matches(top):
-                return None
+                # An unreadable corner on an unmoved card need not block
+                # the whole hand. Confirm its exposed edge and suit instead.
+                if (abs(normal - top) > 3 or now['rank_conf'] >= .8
+                        or now['suit_conf'] < .6 or now['card'][-1] != expected[1]):
+                    return None
+                x = old['x']
+                band = a[normal-48:normal+35, x-10:x+18]
+                if band.shape[:2] != (83, 28):
+                    return None
+                white = np.all(band > 200, axis=2)
+                if white[:40].mean() > .25 or white[48:].mean() < .70:
+                    return None
             continue
         if top > normal:
             return None
         up, down = matches(top), matches(normal)
+        # A lit action button can sit above the raised card. Verify the
+        # expected corner at the actual raised row, never the button itself.
+        if not up and normal - top > 90:
+            up = matches(normal - 67)
         if up == down:
             return None
         if up:

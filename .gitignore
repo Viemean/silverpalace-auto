@@ -32,3 +32,8 @@ char_done.png
 app.lock
 campaign.lock
 cache/onnxruntime/
+
+sell_check_shots/
+release_check_shots/
+release_check.log
+*.out
