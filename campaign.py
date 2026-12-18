@@ -63,7 +63,7 @@ def watchdog():
     threading.Thread(target=loop, daemon=True).start()
 
 def main():
-    pilot.ENHANCED = '--enhanced' in sys.argv and '--classic' not in sys.argv
+    pilot.ENHANCED = '--classic' not in sys.argv
     pilot.VERIFY_SELECTION = '--skip-selection-check' not in sys.argv
     if not pilot.VERIFY_SELECTION:
         log('选牌后校验已关闭，漏点可能导致出错牌')

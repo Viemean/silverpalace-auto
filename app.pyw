@@ -411,7 +411,6 @@ class App(tk.Tk):
         self.restart_timer = None
         self.first = True
         self.mode = tk.StringVar(value="daily")
-        self.enhanced = tk.BooleanVar(value=False)
         self.verify_selection = tk.BooleanVar(value=True)
         self.rewards = tk.BooleanVar(value=True)
         self.log_key = None
@@ -497,14 +496,8 @@ class App(tk.Tk):
             self.mode_cards.append(m)
         self.controls = []
         self.strategy_row = tk.Frame(main, bg=BG)
-        self.smart = tk.Checkbutton(
-            self.strategy_row, text="新策略（测试）", variable=self.enhanced,
-            command=self.update_strategy_hint,
-        )
-        self.smart.pack(side="left")
-        self.strategy_hint = label(self.strategy_row, "", 14, MUTED)
-        self.strategy_hint.pack(side="left", padx=(8, 0))
-        self.update_strategy_hint()
+        self.strategy_hint = label(self.strategy_row, "当前默认启用融合 E_s 策略", 14, MUTED)
+        self.strategy_hint.pack(side="left")
         self.compare = tk.Button(
             self.strategy_row, text="模拟胜率", command=self.compare_strategies,
             font=font(15, True), bg=BG, fg=GOLD, activebackground=BG,
@@ -521,7 +514,7 @@ class App(tk.Tk):
             self.settings, text="选牌校验", variable=self.verify_selection,
             command=self.refresh,
         )
-        for c in [self.reward, self.smart, self.verify, *self.controls]:
+        for c in [self.reward, self.verify, *self.controls]:
             c.config(
                 bg=BG,
                 selectcolor=CARD,
@@ -703,22 +696,20 @@ class App(tk.Tk):
         self.toast_label.place(relx=0.5, rely=0.91, anchor="s")
         self.after(3500, self.toast_label.place_forget)
 
-    def update_strategy_hint(self):
-        self.strategy_hint.config(text=(
-            "满槽时可能自动卖卡" if self.enhanced.get() else "旧策略打不过时再试"
-        ))
-
     def compare_strategies(self):
         from tkinter import messagebox
 
         messagebox.showinfo(
-            "新策略 · 离线模拟胜率",
-            "默认使用旧策略。遇到打不过的关卡时，可以勾选新策略试试。"
-            "E_s 会评估补牌和知情者搭配。14 回合关卡满槽时可能自动卖出知情者换卡，出售后无法撤销。\n\n"
-            "每关 600 组配对模拟（默认旧策略 → E_s 研究版）\n"
-            "阿芙 III　　  36.7% → 64.2%\n"
-            "红蔷薇 VIII　72.0% → 94.0%\n\n"
-            "模拟结果不代表实际胜率。发布版增加了卖卡保护和同分带牌调整，部分对局仍可能由胜转负。",
+            "融合 E_s 策略 · 离线模拟胜率",
+            "当前默认启用融合 E_s 策略（含 11 名扩展知情者白名单）。"
+            "E_s 会评估补牌与知情者搭配，14 回合关卡满槽时可能自动卖出知情者换卡。\n\n"
+            "5 关各 150 组高难配对模拟（旧 MC → 当前融合 E_s）\n"
+            "01 红蔷薇 VIII  94.0% → 99.3%\n"
+            "02 阿芙 III      81.3% → 88.0%\n"
+            "03 劳伦 III      88.7% → 92.0%\n"
+            "04 边沁 III      95.3% → 99.3%\n"
+            "05 尔阁 III      86.7% → 98.7%\n"
+            "5 关合计         89.2% → 95.5%",
             parent=self,
         )
 
@@ -929,7 +920,7 @@ class App(tk.Tk):
         if self.card_active() or coffee_running():
             return self.note("没有启动：已有任务在运行，请先停止")
         args = sub("card") + (["--rewards"] if self.rewards.get() else [])
-        args.append("--enhanced" if self.enhanced.get() else "--classic")
+        args.append("--enhanced")
         if not self.verify_selection.get():
             args.append("--skip-selection-check")
         pos = self.log_size(CARD_LOG)
@@ -1037,7 +1028,7 @@ class App(tk.Tk):
                 )
             )
         )
-        for c in [self.reward, self.smart, self.verify, *self.controls]:
+        for c in [self.reward, self.verify, *self.controls]:
             c.config(state="disabled" if running or self.busy else "normal")
         for m in self.mode_cards:
             m.set(not (running or self.busy))

@@ -37,7 +37,7 @@ def click(x,y,delay=.7):
 def text(lines):return '|'.join(l['t'].replace(' ','').replace('／','/') for l in lines)
 def num(box):return game.read_num(box,grab=False)
 from strategy import plan
-ENHANCED = False
+ENHANCED = True
 VERIFY_SELECTION = True
 
 def pick_cards(idx, before):
