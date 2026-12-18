@@ -104,6 +104,9 @@ class ValueShop:
                 continue
             n = item['name']
             if n in market.LAGER:
+                # 仅 3 次出牌高压开局（如 02 阿芙）在知情者不足 3 个且现金 < 12 时暂缓买拉格，保留线索买核心知情者
+                if st.get('max_plays', 4) <= 3 and len(st['knowers']) < 3 and self.money < 12 and len(self.targets) - self.rnd >= 4:
+                    continue
                 h, b, r = market.LAGER[n]; a, c = st['levels'].get(h, advise.BASE[h])
                 yield ('buy', slot, None, dict(st, levels=dict(st['levels'], **{h: [a + b, c + r]})), item['price'], 0)
             elif n in MODELED and n not in held:
