@@ -267,8 +267,20 @@ class PipeWireCapture:
 
     def _read_frames(self, proc: subprocess.Popen) -> None:
         assert proc.stdout is not None
+        from linux_vkcapture import _UNPACK_BGRX
+
         fd = proc.stdout.fileno()
-        buf = bytearray()
+        raw_buf = np.empty(FRAME_BYTES, dtype=np.uint8)
+        raw_mv = memoryview(raw_buf)
+        bgrx_view = raw_buf.reshape(TARGET_H, TARGET_W, 4)
+        # 双缓冲避免每帧重新分配 6.2MB RGB 数组
+        rgb_bufs = (
+            np.empty((TARGET_H, TARGET_W, 3), dtype=np.uint8),
+            np.empty((TARGET_H, TARGET_W, 3), dtype=np.uint8),
+        )
+        write_idx = 0
+        pos = 0
+        stride = TARGET_W * 4
         while not self._stop.is_set():
             try:
                 readable, _, _ = select.select([fd], [], [], 0.5)
@@ -279,24 +291,24 @@ class PipeWireCapture:
                     return
                 continue
             try:
-                chunk = os.read(fd, 262144)
+                n = proc.stdout.readinto(raw_mv[pos:])
             except OSError:
                 return
-            if not chunk:
+            if not n:
                 return
-            buf.extend(chunk)
-            if len(buf) < FRAME_BYTES:
+            pos += n
+            if pos < FRAME_BYTES:
                 continue
-            # 丢弃积压的旧帧，仅保留最新一帧完整画面
-            n_frames = len(buf) // FRAME_BYTES
-            start = (n_frames - 1) * FRAME_BYTES
-            frame_bytes = bytes(buf[start : start + FRAME_BYTES])
-            del buf[: n_frames * FRAME_BYTES]
-            bgrx = np.frombuffer(frame_bytes, dtype=np.uint8).reshape(TARGET_H, TARGET_W, 4)
-            rgb = cv2.cvtColor(bgrx, cv2.COLOR_BGRA2RGB)
+            pos = 0
+            out = rgb_bufs[write_idx]
+            if _UNPACK_BGRX is not None:
+                _UNPACK_BGRX(raw_buf.ctypes.data, stride, out.ctypes.data, TARGET_W, TARGET_H)
+            else:
+                cv2.cvtColor(bgrx_view, cv2.COLOR_BGRA2RGB, dst=out)
             with self._lock:
-                self._latest_rgb = rgb
+                self._latest_rgb = out
                 self._latest_ts = time.monotonic()
                 self._width = TARGET_W
                 self._height = TARGET_H
                 self._err = ""
+            write_idx ^= 1

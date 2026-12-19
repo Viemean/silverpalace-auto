@@ -54,14 +54,20 @@ def _load_unpack_lib():
 
     def _bind(path: Path):
         lib = ctypes.CDLL(str(path))
-        fn = lib.unpack_2101010_to_rgb
-        fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
-        fn.restype = None
-        return fn
+        fn_10 = lib.unpack_2101010_to_rgb
+        fn_10.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        fn_10.restype = None
+        fn_bgrx = getattr(lib, "unpack_bgrx_to_rgb", None)
+        if fn_bgrx is not None:
+            fn_bgrx.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+            fn_bgrx.restype = None
+        return fn_10, fn_bgrx
 
     if so.is_file():
         try:
-            return _bind(so)
+            pair = _bind(so)
+            if pair[1] is not None:
+                return pair
         except (OSError, AttributeError):
             pass
     if _compile_unpack_lib(c_src, so):
@@ -69,10 +75,10 @@ def _load_unpack_lib():
             return _bind(so)
         except (OSError, AttributeError):
             pass
-    return None
+    return None, None
 
 
-_UNPACK_2101010 = _load_unpack_lib()
+_UNPACK_2101010, _UNPACK_BGRX = _load_unpack_lib()
 
 ABSTRACT_SOCKET = b"\x00/com/obsproject/vkcapture"
 
