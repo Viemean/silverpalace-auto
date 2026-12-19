@@ -1,6 +1,6 @@
-"""Capture game window + local Windows OCR. Prints each text line with its click point
+"""Capture game window + local PP-OCRv6 OCR. Prints each text line with its click point
 in the computer-use frame (screen px / SCALE). Usage: python look.py [region x0 y0 x1 y1 in client px]"""
-import json, os, re, subprocess, sys, tempfile
+import os, re, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import capture
 
@@ -11,7 +11,6 @@ SHOT = os.path.join(tempfile.gettempdir(), 'sp_shot.png')
 def clean(s):
     return re.sub(r'(?<=[^\x00-\x7f]) (?=[^\x00-\x7f])', '', s).strip()
 
-_srv = None
 _engine = None
 _last_backend = None
 
@@ -30,49 +29,14 @@ def ocr_v6(path):
 
 def ocr(path, lang='zh-Hans-CN'):
     global _last_backend
-    try:
-        res = ocr_v6(path)
-        _last_backend = 'PP-OCRv6'
-        out = []
-        for box, (t, conf) in res:
-            xs = [p[0] for p in box]; ys = [p[1] for p in box]
-            x, y = int(min(xs)), int(min(ys))
-            out.append({'t': t, 'w': [{'t': t, 'x': x, 'y': y, 'w': int(max(xs)) - x, 'h': int(max(ys)) - y}]})
-        return out
-    except Exception:
-        _last_backend = 'Windows'
-        return ocr_win(path, lang)
-
-def ocr_win(path, lang='zh-Hans-CN'):
-    """Persistent OCR process (saves ~1 s PowerShell start per call); falls back to one-shot."""
-    global _srv
-    try:
-        if _srv is None or _srv.poll() is not None:
-            _srv = subprocess.Popen(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                                     os.path.join(HERE, 'ocr_server.ps1')], stdin=subprocess.PIPE,
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        import shutil, glob, time as _t  # WinRT may keep the file open: OCR a uniquely named copy
-        tmp = os.path.join(tempfile.gettempdir(), f'sp_ocr_{os.getpid()}_{_t.time_ns()}.png'); shutil.copyfile(path, tmp)
-        for old in glob.glob(os.path.join(tempfile.gettempdir(), f'sp_ocr_{os.getpid()}_*.png')):
-            if old != tmp:
-                try: os.remove(old)
-                except OSError: pass
-        _srv.stdin.write((tmp + '|' + lang + '\n').encode('utf-8')); _srv.stdin.flush()
-        import threading; box = []  # watchdog: a hung WinRT call must not freeze the bot
-        th = threading.Thread(target=lambda: box.append(_srv.stdout.readline()), daemon=True); th.start(); th.join(8)
-        if not box: _srv.kill(); raise TimeoutError('ocr server hung')
-        txt = box[0].decode('utf-8', 'replace').strip()
-        if txt and not txt.startswith('ERR'): return json.loads(txt)
-    except Exception:
-        _srv = None
-    return ocr_once(path, lang)
-
-def ocr_once(path, lang='zh-Hans-CN'):
-    out = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                          os.path.join(HERE, 'ocr.ps1'), path, lang], capture_output=True, timeout=20)
-    txt = out.stdout.decode('utf-8', 'replace').strip()
-    if not txt: raise RuntimeError(out.stderr.decode('gbk', 'replace'))
-    return json.loads(txt)
+    res = ocr_v6(path)
+    _last_backend = 'PP-OCRv6'
+    out = []
+    for box, (t, conf) in res:
+        xs = [p[0] for p in box]; ys = [p[1] for p in box]
+        x, y = int(min(xs)), int(min(ys))
+        out.append({'t': t, 'w': [{'t': t, 'x': x, 'y': y, 'w': int(max(xs)) - x, 'h': int(max(ys)) - y}]})
+    return out
 
 def look(region=None):
     path, box = capture.grab(SHOT)

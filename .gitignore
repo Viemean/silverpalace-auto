@@ -18,9 +18,11 @@ build/
 dist/
 *.ico
 !icon_public.png
-!icon_public.ico
 dist_public/
 window.txt
+backend.json
+*.so
+!libvkcapture_unpack.so
 art/
 campaign.pid
 card.stop

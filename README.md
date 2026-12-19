@@ -1,69 +1,59 @@
 <p align="center"><img src="icon_public.png" width="160" alt="SilverPalace 自动助手图标"></p>
 
-<h1 align="center">SilverPalace 白银之城自动助手</h1>
+<h1 align="center">SilverPalace 白银之城自动助手（Linux 独立分支）</h1>
 
-一个窗口管两个活动脚本：
+一个窗口管两个活动脚本，当前分支仅保留 Linux 支持，后续与上游同步采用按需 cherry-pick。
 
 | 活动 | 脚本 | 做什么 |
 |---|---|---|
-| 竞秘 · 红藤秘弈 | `campaign.py` → `pilot.py` | 自动打完每个角色的三个难度，3/3 后切到下一个角色；输了直接重新挑战；从不点「红藤尽头」；界面默认勾选自动领奖，每次消耗 5 行程，遇到补充提示只取消 |
+| 竞秘 · 红藤秘弈 | `campaign.py` → `pilot.py` | 自动打完每个角色的三个难度，3/3 后切到下一个角色；输了直接重新挑战；从不点「红藤尽头」；默认启用融合 `E_s` 策略（CLI 加 `--classic` 可切回旧策略） |
 | 咖啡工坊 | `coffee/coffee.py` | 日常营业：自动打所有未通关关卡并领奖；日常·速刷：理论与实践做 5 杯就退出领奖，循环到体力不够；峰值营业：每局做满并领奖，循环到体力不够 |
 
-竞秘默认使用旧策略。勾选「新策略（测试）」启用 E_s，14 回合关卡满槽时可能自动出售知情者以换卡，无法撤销。不希望自动卖卡请保持默认设置。其他回合数沿用原商店规则。
+## 抓帧与输入后端（解耦设计）
 
-## 下载即用（不用装 Python）
+`clicker.py`（监听 `127.0.0.1:47321`）将抓帧与输入拆开，可在 GUI 界面直接切换，也可通过环境变量或 `backend.json` 配置：
 
-到 [Releases](https://github.com/Gloaming02/silverpalace-auto/releases) 下载，二选一：
+| 维度 | 可选值 | 说明 |
+|---|---|---|
+| 抓取（`SP_CAPTURE`） | `vkcapture` / `pipewire` | 默认 `vkcapture`（监听 `obs-vkcapture` DMA-BUF，含 `libvkcapture_unpack.so` 10-bit `AB30`/`AR30` C 解包，无覆盖层、空闲 0% CPU）；`pipewire` 直读 gamescope `Video/Source`（`1920×1080 BGRx`，依赖 `pw-dump` + `gst-launch-1.0`，默认 `SP_PW_FPS=10`） |
+| 输入（`SP_INPUT`） | `libei` / `uinput` | 默认 `libei`（直连 `$XDG_RUNTIME_DIR/gamescope-*-ei`，依赖 `libei.so.1`，不占宿主机鼠标）；`uinput` 使用 `/dev/uinput` + `xwininfo` 定位 XWayland 窗口 |
 
-- `SilverPalace-*-win64.zip`：解压到一个固定文件夹，双击 `SilverPalace\SilverPalace.exe`。不要在压缩包里直接双击。进度和日志存在这个文件夹里。
-- `SilverPalace-*.exe`：单文件，双击即用。第一次会解压到 `%LOCALAPPDATA%\SilverPalace`（几秒），以后直接打开。
-
-再双击一次只会把已开的窗口调到前面，不会开第二个。界面窗口会按屏幕大小和游戏位置自动摆放，拖过的大小位置会记住。
+切换结果保存在本地 `backend.json`（已被 `.gitignore` 忽略）。
 
 ## 使用前须知
 
-1. **游戏画面分辨率（不含标题栏和边框）必须是 1920×1080**（窗口化或全屏都行）。竞秘的识别按这个分辨率做，其他分辨率会直接停下并提示「游戏最小化或尺寸变化」。
-2. **游戏语言要选简体中文**：识别读的是简体按钮和文字，游戏设成繁体或其他语言时竞秘认不出画面。电脑系统是繁体 Windows 没关系（v1.0.8 起）。
-3. **需要管理员权限**：游戏以管理员运行，点击助手也必须是管理员。打开程序时会弹出一次「是否允许此应用更改设备」，点「是」；点「否」程序不会打开。
-4. **运行时会占用鼠标**：游戏不接受后台点击，每次点击会把游戏短暂切到前台，挂机时没法正常用电脑。游戏窗口不能最小化（被别的窗口挡住没关系）。
-5. **首次打开可能弹出「Windows 已保护你的电脑」**：程序没有数字签名，点「更多信息 → 仍要运行」。
-6. 游戏放在第二块屏幕上运行未经测试。
+1. **游戏画面分辨率必须是 1920×1080**：推荐通过 `gamescope` 启动游戏，并在安装 `obs-vkcapture` 后添加 `OBS_VKCAPTURE=1`。
+   - 实测 [dwproton-11.0-19](https://dawn.wine/dawn-winery/dwproton/releases/tag/dwproton-11.0-19) 在 `gamescope` 下还需配置以下环境变量才能正常启动：
+     - `VKD3D_CONFIG=no_descriptor_heap`
+     - `WINE_DISABLE_VULKAN_OPWR=1`
+   - Steam 启动项参考：
+     ```fish
+     gamescope -w 1920 -h 1080 -W 1920 -H 1080 -- env OBS_VKCAPTURE=1 VKD3D_CONFIG=no_descriptor_heap WINE_DISABLE_VULKAN_OPWR=1 %command%
+     ```
+2. **游戏语言需为简体中文**：文字识别仅使用本地 `PP-OCRv6`。
+3. **局域网只读监控（可选）**：`uv run python linux_monitor.py`（NVENC H.264 + PipeWire AAC）。
+4. **快捷键**：F7 开始，F8 随时停止（基于 `/dev/input` 键盘事件，需对应读取权限）。
 
-自己打包：`powershell -ExecutionPolicy Bypass -File build.ps1 -Public`（在 dist_public 生成 ZIP 和单文件 EXE）
+## 启动方式
 
-## 从源码启动
-
-双击桌面「SilverPalace 自动助手」，或：
-
+```fish
+uv venv --clear -p /usr/bin/python3
+uv sync
+uv run python app.pyw
 ```
-pythonw -I -X utf8 app.pyw
-```
 
-- 程序打开时就要管理员权限（弹一次 UAC），之后竞秘的点击助手 `clicker.py` 和咖啡脚本都不再弹窗。
-- 开始之后如果没有跑起来，运行记录里会写原因。第一次玩竞秘请先手动打完新手教学。
-- 两个脚本不能同时跑。F8 随时停止。
-
-## 依赖
-
-Python 3.11，`pip install onnxocr-ppocrv6==0.0.1 onnxruntime opencv-python numpy pillow mss`
-
-游戏窗口要求：简体中文界面、1920×1080 游戏画面。
+> 说明：建议基于系统 Python（如 `/usr/bin/python3`）创建 `.venv`，避免 standalone Python 的 Tkinter 字体回退卡顿。
 
 ## 主要文件
 
-- `app.pyw` 界面
-- `campaign.py` 菜单流程（开局、结算、领奖、换角色）
-- `pilot.py` 局内循环（出牌、弃牌、商店）
-- `strategy.py` / `advise.py` / `market.py` / `score.py` 决策和计分
-- `look.py` 文字识别（PP-OCRv6 small，Windows OCR 兜底）、`capture.py` 后台截图、`recog.py` 手牌识别
-- `clicker.py` 管理员点击助手（127.0.0.1:47321）
-- `HANDOFF.md` 机制、攻略和交接说明
-
-## 声明
-
-非官方的个人自动化工具，与游戏开发商无关。使用前请确认符合游戏规则，风险自负。MIT 许可。
-
-
-### 发布包检查
-
-执行 `powershell -ExecutionPolicy Bypass -File build.ps1 -Public`。脚本移除可选的视频解码库，检测是否需要额外的 ONNX Runtime DLL，并运行打包后的 OCR 自检。检查失败会停止构建。发行包只包含 PP-OCRv6 small 的检测、识别权重和字典。封包时会检查开发模块和文件清单，校验 ZIP、EXE 中的压缩数据，并输出文件大小。
+- `app.pyw` Tkinter GUI 与后端切换入口
+- `clicker.py` 解耦抓帧/输入服务（`127.0.0.1:47321`）
+- `linux_pipewire.py` gamescope PipeWire 视频源抓取后端
+- `linux_vkcapture.py` `obs-vkcapture` DMA-BUF 抓取后端
+- `linux_libei.py` gamescope `libei` 输入注入后端
+- `linux_uinput.py` `/dev/uinput` 虚拟鼠标与全局快捷键监听
+- `linux_monitor.py` 局域网只读 NVENC 监控服务
+- `campaign.py` / `pilot.py` 竞秘菜单流程与局内循环
+- `es_play.py` / `es_shop.py` / `es_value.py` 融合 `E_s` 策略
+- `look.py` / `capture.py` / `recog.py` 抓帧、OCR（PP-OCRv6）与手牌识别
+- `coffee/coffee.py` 咖啡工坊脚本

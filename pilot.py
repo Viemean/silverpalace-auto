@@ -1,5 +1,5 @@
 """Foreground-only red vine driver. No reward, refill, seal or endless actions."""
-import os,sys,time,re,json,ctypes
+import os,sys,time,re,json
 from pathlib import Path
 root=Path(__file__).resolve().parent
 sys.path.insert(0,str(root))
@@ -20,17 +20,10 @@ def save(st):
     tmp=root/'next.json'
     tmp.write_text(json.dumps(st,ensure_ascii=False,indent=1),encoding='utf8')
     tmp.replace(root/'state.json')
-IS_LINUX = sys.platform.startswith("linux")
 def check():
     if (root/"card.stop").exists():raise SystemExit('F8')
-    if IS_LINUX:
-        b=capture.client_rect(1)
-        if (b['width'],b['height'])!=(1920,1080):raise SystemExit('游戏最小化或尺寸变化')
-        return
-    u=ctypes.windll.user32
-    if u.GetAsyncKeyState(119)&0x8001:raise SystemExit('F8')
-    h=capture.find_window();b=capture.client_rect(h)
-    if u.IsIconic(h) or (b['width'],b['height'])!=(1920,1080):raise SystemExit('游戏最小化或尺寸变化')  # background mode: game may be covered
+    b=capture.client_rect(1)
+    if (b['width'],b['height'])!=(1920,1080):raise SystemExit('游戏最小化或尺寸变化')
 def click(x,y,delay=.7):
     global CLICKS
     check();act('click',x,y);CLICKS+=1;time.sleep(delay)

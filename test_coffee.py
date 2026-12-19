@@ -1,5 +1,4 @@
 """Exercise coffee loops with simulated screens and no game input."""
-import os
 import runpy
 import unittest
 from pathlib import Path
@@ -9,10 +8,11 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 
-@unittest.skipUnless(os.name == "nt", "Windows coffee client")
 class CoffeeLoopTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        import os
+
         cwd = os.getcwd()
         try:
             cls.run_loop = staticmethod(runpy.run_path(str(Path(__file__).parent / "coffee/coffee.py"))["run"])
@@ -20,17 +20,14 @@ class CoffeeLoopTests(unittest.TestCase):
             os.chdir(cwd)
 
     def simulate(self, mode, pages, reason, stop=False):
-        user = Mock()
-        user.FindWindowExW.return_value = 1
-        user.GetForegroundWindow.return_value = 0 if stop else 1
-        user.IsIconic.return_value = False
-        user.GetAsyncKeyState.return_value = 0x8000 if stop else 0
         clicks = []
         pages = iter(pages)
         frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
 
         def screen():
             nonlocal current
+            if stop:
+                self.run_loop.__globals__["check_stop"]()
             current = next(pages)
             if "daily" in current:
                 frame[:, 50:58, 1] = 255
@@ -38,13 +35,25 @@ class CoffeeLoopTests(unittest.TestCase):
                 frame[925:952, 1332:1362, 2] = 255
             return frame
 
+        def fake_cmd(cmd):
+            if cmd.get("op") == "ping":
+                return {"ok": True, "vk": True, "ei": True}
+            return {"ok": True}
+
         current = ()
-        with patch.dict(self.run_loop.__globals__, u=user, STOP=Mock(exists=lambda: False),
-                        sys=SimpleNamespace(argv=["coffee.py", mode]),
-                        time=SimpleNamespace(sleep=lambda _: None, monotonic=lambda: 100),
-                        screen=screen, match=lambda a, key: float(key in current),
-                        levels=lambda a: [3] * 7, save=lambda *args: None,
-                        log=lambda *args: None, click=lambda *xy: clicks.append(xy)):
+        with patch.dict(
+            self.run_loop.__globals__,
+            _linux_cmd=fake_cmd,
+            STOP=Mock(exists=lambda: stop),
+            sys=SimpleNamespace(argv=["coffee.py", mode]),
+            time=SimpleNamespace(sleep=lambda _: None, monotonic=lambda: 100),
+            screen=screen,
+            match=lambda a, key: float(key in current),
+            levels=lambda a: [3] * 7,
+            save=lambda *args: None,
+            log=lambda *args: None,
+            click=lambda *xy: clicks.append(xy),
+        ):
             with self.assertRaisesRegex(SystemExit, reason):
                 self.run_loop()
         return clicks
@@ -78,5 +87,9 @@ class CoffeeLoopTests(unittest.TestCase):
             clicks = self.simulate(mode, menu + [{"claim", "cost"}], "无法核对")
             self.assertNotIn((1205, 990), clicks)
 
-    def test_stop_while_waiting_for_focus(self):
-        self.assertEqual(self.simulate("fast", [], "F8", stop=True), [])
+    def test_stop_flag_halts_loop(self):
+        self.assertEqual(self.simulate("fast", [], "已停止", stop=True), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

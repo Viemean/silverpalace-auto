@@ -1,58 +1,50 @@
-"""SilverPalace 自动助手 — one window for both activities.
+"""SilverPalace 自动助手（Linux）— one window for both activities.
 
 竞秘 · 红藤秘弈 : runs campaign.py (auto progression through difficulties and characters)
-咖啡工坊         : runs coffee/coffee.py elevated (日常营业, 日常·速刷 or 峰值营业)
+咖啡工坊         : runs coffee/coffee.py (日常营业, 日常·速刷 or 峰值营业)
 """
 
-import ctypes, json, os, re, socket, subprocess, sys, threading, time, tkinter as tk
+import fcntl, json, os, re, socket, subprocess, sys, time, tkinter as tk
 from pathlib import Path
-
-IS_LINUX = sys.platform.startswith("linux")
-if not IS_LINUX:
-    from ctypes import wintypes
-else:
-    wintypes = None
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-PY = Path(sys.executable) if IS_LINUX else Path(sys.executable).with_name("python.exe")
-FROZEN = getattr(
-    sys, "frozen", False
-)  # running as SilverPalace.exe: one exe runs every part (see bottom)
-CARD_LOG, COFFEE_DIR = ROOT / "auto.log", (ROOT if FROZEN else ROOT / "coffee")
+PY = Path(sys.executable)
+CARD_LOG, COFFEE_DIR = ROOT / "auto.log", ROOT / "coffee"
+BACKEND_CFG = ROOT / "backend.json"
+CAPTURE_OPTIONS = [("vkcapture", "vkcapture"), ("pipewire", "PipeWire")]
+INPUT_OPTIONS = [("libei", "libei"), ("uinput", "uinput")]
+CAPTURE_LABELS = {v: k for k, v in CAPTURE_OPTIONS}
+INPUT_LABELS = {v: k for k, v in INPUT_OPTIONS}
 
 
-def elevate():
-    """The game runs as administrator, so clicks and keys only reach it from an administrator process.
-    Ask once when the window opens; without it the helper does not open. Returns True if this process may go on."""
-    if IS_LINUX:
-        return True
-    if ctypes.windll.shell32.IsUserAnAdmin():
-        return True
-    h = ctypes.windll.user32.FindWindowW(None, "SilverPalace 自动助手")
-    if h:  # already open (as administrator): just bring it forward
-        ctypes.windll.user32.ShowWindow(h, 9)
-        ctypes.windll.user32.SetForegroundWindow(h)
-        return False
-    if FROZEN:
-        exe, args = sys.executable, ""
-    else:
-        exe, args = str(PY.with_name("pythonw.exe")), f'-I -X utf8 "{Path(__file__).resolve()}"'
-    if ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, args, str(ROOT), 1) <= 32:
-        ctypes.windll.user32.MessageBoxW(
-            None,
-            "需要管理员权限才能使用。\n\n游戏以管理员身份运行，脚本也必须是管理员，点击和按键才能送到游戏里。\n"
-            "请重新打开本程序，弹出「是否允许此应用更改设备」时点「是」。",
-            "SilverPalace 自动助手",
-            0x30,
-        )
-    return False
+def load_backend_cfg():
+    cap = os.environ.get("SP_CAPTURE", "").strip().lower()
+    inp = os.environ.get("SP_INPUT", "").strip().lower()
+    if BACKEND_CFG.is_file():
+        try:
+            d = json.loads(BACKEND_CFG.read_text(encoding="utf-8"))
+            if not cap:
+                cap = str(d.get("capture", "vkcapture")).strip().lower()
+            if not inp:
+                inp = str(d.get("input", "libei")).strip().lower()
+        except (OSError, ValueError):
+            pass
+    if cap not in dict(CAPTURE_OPTIONS):
+        cap = "vkcapture"
+    if inp not in dict(INPUT_OPTIONS):
+        inp = "libei"
+    return cap, inp
+
+
+def save_backend_cfg(cap, inp):
+    tmp = BACKEND_CFG.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"capture": cap, "input": inp}, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(BACKEND_CFG)
 
 
 def sub(mode):
-    """Command line that runs one part: the exe with a mode word, or the plain script in development."""
-    if FROZEN:
-        return [sys.executable, mode]
+    """Command line that runs one part."""
     return [
         str(PY),
         "-I",
@@ -63,11 +55,6 @@ def sub(mode):
 
 
 COFFEE_LOG = COFFEE_DIR / "coffee.log"
-if not IS_LINUX:
-    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-        "SilverPalace.AutoHelper"
-    )
 
 from PIL import ImageTk
 from artwork import banner
@@ -82,7 +69,7 @@ MUTED = "#a1b1b4"
 GOLD = "#e7c78c"
 GREEN = "#76ddbe"
 RED = "#ff9587"
-FONT = "Noto Sans CJK SC" if IS_LINUX else "Microsoft YaHei UI"
+FONT = "Noto Sans CJK SC"
 
 
 def font(size, bold=False, family=FONT):
@@ -95,51 +82,30 @@ def label(parent, txt, size=14, color=TEXT, bold=False, **kw):
     )
 
 
-def find_game(u):
-    """The game window. A File Explorer window on a folder named SilverPalace has the same title: skip it."""
-    for title in ("SilverPalace  ", "SilverPalace"):
-        h = 0
-        while True:
-            h = u.FindWindowExW(None, h, None, title)
-            if not h:
-                break
-            c = ctypes.create_unicode_buffer(64)
-            u.GetClassNameW(h, c, 64)
-            if c.value not in ("CabinetWClass", "ExploreWClass"):
-                return h
-    return 0
-
-
-def clicker_ping():
+def clicker_cmd(cmd, timeout=0.6):
     try:
-        with socket.create_connection(("127.0.0.1", 47321), timeout=0.25) as s:
-            s.sendall(b'{"op":"ping"}')
+        with socket.create_connection(("127.0.0.1", 47321), timeout=timeout) as s:
+            s.sendall(json.dumps(cmd).encode())
             return json.loads(s.recv(4096).decode())
     except (ValueError, OSError):
         return None
 
 
+def clicker_ping():
+    return clicker_cmd({"op": "ping"}, timeout=0.25)
+
+
 def game_status():
-    if IS_LINUX:
-        r = clicker_ping()
-        if not r or not r.get("ok"):
-            return False, "助手未启动"
-        if not r.get("vk"):
-            return False, "未检测到游戏画面"
-        if not r.get("ei"):
-            return False, "未检测到 /dev/uinput 输入权限"
-        box = r.get("box") or {}
-        w, h = int(box.get("width", 0)), int(box.get("height", 0))
-        return (w, h) == (1920, 1080), f"{w} × {h}"
-    u = ctypes.windll.user32
-    h = find_game(u)
-    if not h:
-        return False, "未检测到游戏"
-    if u.IsIconic(h):
-        return False, "请还原游戏窗口"
-    r = wintypes.RECT()
-    u.GetClientRect(h, ctypes.byref(r))
-    return (r.right, r.bottom) == (1920, 1080), f"{r.right} × {r.bottom}"
+    r = clicker_ping()
+    if not r or not r.get("ok"):
+        return False, "助手未启动"
+    if not r.get("vk"):
+        return False, r.get("capture_err") or "未检测到游戏画面"
+    if not r.get("ei"):
+        return False, r.get("input_err") or "输入后端未就绪"
+    box = r.get("box") or {}
+    w, h = int(box.get("width", 0)), int(box.get("height", 0))
+    return (w, h) == (1920, 1080), f"{w} × {h}"
 
 
 def clicker_up():
@@ -159,25 +125,15 @@ def tail(path, n=400):
 def pid_alive(pid):
     if pid <= 0:
         return False
-    if IS_LINUX:
-        try:
-            os.kill(pid, 0)
-            return True
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        except OSError:
-            return False
-    k = ctypes.windll.kernel32
-    k.OpenProcess.restype = wintypes.HANDLE
-    h = k.OpenProcess(0x100000, False, pid)
-    if not h:
-        return k.GetLastError() == 5
     try:
-        return k.WaitForSingleObject(wintypes.HANDLE(h), 0) == 258
-    finally:
-        k.CloseHandle(wintypes.HANDLE(h))
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
 
 
 def coffee_running():
@@ -411,7 +367,6 @@ class App(tk.Tk):
         self.restart_timer = None
         self.first = True
         self.mode = tk.StringVar(value="daily")
-        self.verify_selection = tk.BooleanVar(value=True)
         self.rewards = tk.BooleanVar(value=True)
         self.log_key = None
         self.demo = "--preview" in sys.argv
@@ -419,31 +374,18 @@ class App(tk.Tk):
         self.started, self.started_at = time.time(), time.strftime("%H:%M:%S")
         self.link = False
         self.last_watch = 0
-        self.minsize(504, 640)
+        self.minsize(504, 680)
         self.geometry(self.place())
         self.protocol("WM_DELETE_WINDOW", self.close)
-        if IS_LINUX:
-            png = ROOT / "icon_public.png"
-            if png.exists():
-                try:
-                    self._icon_img = tk.PhotoImage(file=str(png))
-                    self.iconphoto(True, self._icon_img)
-                except Exception:
-                    pass
-        else:
-            ico = next(
-                (p for p in (ROOT / "icon.ico", ROOT / "icon_public.ico") if p.exists()),
-                None,
-            )
-            if ico:
-                self.iconbitmap(default=str(ico))
+        cap_init, inp_init = load_backend_cfg()
+        self.capture_label = tk.StringVar(value=dict(CAPTURE_OPTIONS)[cap_init])
+        self.input_label = tk.StringVar(value=dict(INPUT_OPTIONS)[inp_init])
+        self.last_ping = None
+        png = ROOT / "icon_public.png"
+        if png.exists():
             try:
-                ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                    ctypes.windll.user32.GetParent(self.winfo_id()),
-                    20,
-                    ctypes.byref(ctypes.c_int(1)),
-                    4,
-                )
+                self._icon_img = tk.PhotoImage(file=str(png))
+                self.iconphoto(True, self._icon_img)
             except Exception:
                 pass
 
@@ -498,23 +440,13 @@ class App(tk.Tk):
         self.strategy_row = tk.Frame(main, bg=BG)
         self.strategy_hint = label(self.strategy_row, "当前默认启用融合 E_s 策略", 14, MUTED)
         self.strategy_hint.pack(side="left")
-        self.compare = tk.Button(
-            self.strategy_row, text="模拟胜率", command=self.compare_strategies,
-            font=font(15, True), bg=BG, fg=GOLD, activebackground=BG,
-            activeforeground=TEXT, bd=0, highlightthickness=0, cursor="hand2",
-        )
-        self.compare.pack(side="right")
         self.reward = tk.Checkbutton(
             self.settings,
             text="自动领奖",
             variable=self.rewards,
             command=self.refresh,
         )
-        self.verify = tk.Checkbutton(
-            self.settings, text="选牌校验", variable=self.verify_selection,
-            command=self.refresh,
-        )
-        for c in [self.reward, self.verify, *self.controls]:
+        for c in [self.reward, *self.controls]:
             c.config(
                 bg=BG,
                 selectcolor=CARD,
@@ -530,6 +462,35 @@ class App(tk.Tk):
         self.help = label(self.settings, "操作说明", 15, MUTED, cursor="hand2")
         self.help.pack(side="right")
         self.help.bind("<Button-1>", self.inspect)
+        backend_row = row(main, top=10)
+        label(backend_row, "抓取", 13, MUTED).pack(side="left")
+        self.capture_menu = tk.OptionMenu(
+            backend_row, self.capture_label, *[lbl for _, lbl in CAPTURE_OPTIONS],
+            command=lambda _v: self.apply_backend(),
+        )
+        self.capture_menu.config(
+            bg=CARD, fg=TEXT, activebackground=LINE, activeforeground=GOLD,
+            font=font(13), bd=0, highlightthickness=0, indicatoron=True, cursor="hand2",
+        )
+        self.capture_menu["menu"].config(
+            bg=CARD, fg=TEXT, activebackground=LINE, activeforeground=GOLD, font=font(13), bd=0,
+        )
+        self.capture_menu.pack(side="left", padx=(6, 14))
+        label(backend_row, "输入", 13, MUTED).pack(side="left")
+        self.input_menu = tk.OptionMenu(
+            backend_row, self.input_label, *[lbl for _, lbl in INPUT_OPTIONS],
+            command=lambda _v: self.apply_backend(),
+        )
+        self.input_menu.config(
+            bg=CARD, fg=TEXT, activebackground=LINE, activeforeground=GOLD,
+            font=font(13), bd=0, highlightthickness=0, indicatoron=True, cursor="hand2",
+        )
+        self.input_menu["menu"].config(
+            bg=CARD, fg=TEXT, activebackground=LINE, activeforeground=GOLD, font=font(13), bd=0,
+        )
+        self.input_menu.pack(side="left", padx=(6, 10))
+        self.backend_badge = label(backend_row, "未连接", 12, MUTED)
+        self.backend_badge.pack(side="right")
         actions = row(main, top=12)
         self.start_btn = Button(actions, "开始竞秘", self.start, True)
         self.start_btn.pack(side="left", fill="x", expand=True)
@@ -550,7 +511,7 @@ class App(tk.Tk):
             self.boxes.append((title, num))
         logrow = row(main, top=17)
         label(logrow, "运行记录", 16, TEXT, True).pack(side="left")
-        for name, cmd in [("打开日志", self.open_log), ("复制", self.copy_log)]:
+        for name, cmd in [("打开日志", self.open_log), ("复制", self.copy_log), ("清除记录", self.clear_log)]:
             b = label(logrow, name, 13, GOLD, cursor="hand2")
             b.pack(side="right", padx=(15, 0))
             b.bind("<Button-1>", cmd)
@@ -558,7 +519,7 @@ class App(tk.Tk):
         footer.pack(side="bottom", fill="x")
         self.foot = label(footer, "", 13, MUTED)
         self.foot.pack(side="left", padx=22, pady=10)
-        self.hint = label(footer, "F7 开始  ·  F8 停止" if IS_LINUX else "F8  停止", 13, GOLD, True)
+        self.hint = label(footer, "F7 开始  ·  F8 停止", 13, GOLD, True)
         self.hint.pack(side="right", padx=22)
         self.log = tk.Text(
             main,
@@ -586,7 +547,7 @@ class App(tk.Tk):
         self._hotkeys = None
         self._hotkey_q = []
         self.show("card")
-        if IS_LINUX and not self.demo:
+        if not self.demo:
             if not clicker_up():
                 try:
                     subprocess.Popen(
@@ -631,14 +592,25 @@ class App(tk.Tk):
                 self.stop()
         self.after(100, self._poll_hotkeys)
 
+    def apply_backend(self):
+        cap = CAPTURE_LABELS.get(self.capture_label.get(), "vkcapture")
+        inp = INPUT_LABELS.get(self.input_label.get(), "libei")
+        try:
+            save_backend_cfg(cap, inp)
+        except OSError as e:
+            self.toast(f"保存后端配置失败：{e}")
+        if not self.demo and clicker_up():
+            r = clicker_cmd({"op": "set_backend", "capture": cap, "input": inp}, timeout=2.0)
+            if r and r.get("ok"):
+                self.last_ping = r
+                self.toast(f"已切换：{r.get('capture_backend')} + {r.get('input_backend')}")
+            elif r:
+                self.toast(f"切换失败：{r.get('err', '')}")
+        self.refresh()
+
     def place(self):
-        if IS_LINUX:
-            sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-            right, bottom = sw, sh
-        else:
-            r = wintypes.RECT()
-            ctypes.windll.user32.SystemParametersInfoW(48, 0, ctypes.byref(r), 0)
-            right, bottom = r.right, r.bottom
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        right, bottom = sw, sh
         try:
             w, h, x, y = map(
                 int,
@@ -677,9 +649,9 @@ class App(tk.Tk):
         for k, (lbl, line) in self.tabs.items():
             lbl.config(fg=GOLD if key == k else MUTED)
             line.config(bg=GOLD if key == k else BG)
-        for c in (self.reward, self.reward_hint, self.verify, *self.controls):
+        for c in (self.reward, self.reward_hint, *self.controls):
             c.pack_forget()
-        for c in ([self.reward, self.reward_hint, self.verify] if key == "card" else self.controls):
+        for c in ([self.reward, self.reward_hint] if key == "card" else self.controls):
             c.pack(side="left", padx=(0, 13))
         if key == "card":
             self.coffee_hint.pack_forget()
@@ -696,36 +668,101 @@ class App(tk.Tk):
         self.toast_label.place(relx=0.5, rely=0.91, anchor="s")
         self.after(3500, self.toast_label.place_forget)
 
-    def compare_strategies(self):
-        from tkinter import messagebox
-
-        messagebox.showinfo(
-            "融合 E_s 策略 · 离线模拟胜率",
-            "当前默认启用融合 E_s 策略（含 11 名扩展知情者白名单）。"
-            "E_s 会评估补牌与知情者搭配，14 回合关卡满槽时可能自动卖出知情者换卡。\n\n"
-            "5 关各 150 组高难配对模拟（旧 MC → 当前融合 E_s）\n"
-            "01 红蔷薇 VIII  94.0% → 99.3%\n"
-            "02 阿芙 III      81.3% → 88.0%\n"
-            "03 劳伦 III      88.7% → 92.0%\n"
-            "04 边沁 III      95.3% → 99.3%\n"
-            "05 尔阁 III      86.7% → 98.7%\n"
-            "5 关合计         89.2% → 95.5%",
-            parent=self,
-        )
-
     def inspect(self, event=None):
-        from tkinter import messagebox
-
+        r = self.last_ping or clicker_ping() or {}
         ok, desc = game_status()
-        info = (
-            "游戏窗口    " + desc + ("   ✓" if ok else "   ·  需要 1920 × 1080 客户区")
+        cap_now = r.get("capture_backend", "none")
+        inp_now = r.get("input_backend", "none")
+
+        old = getattr(self, "_inspect_win", None)
+        if old is not None and old.winfo_exists():
+            old.destroy()
+        win = tk.Toplevel(self)
+        self._inspect_win = win
+        win.title("使用说明与环境检查")
+        win.configure(bg=BG)
+        win.resizable(False, False)
+        win.transient(self)
+
+        body = tk.Frame(win, bg=BG, padx=22, pady=18)
+        body.pack(fill="both", expand=True)
+
+        status_lines = [
+            ("游戏画面", f"{desc}   ✓" if ok else f"{desc}   （需 1920 × 1080）", GREEN if ok else GOLD),
+            ("画面抓取", cap_now if r.get("vk") else "未就绪", GREEN if r.get("vk") else GOLD),
+            ("按键鼠标", inp_now if r.get("ei") else "未就绪", GREEN if r.get("ei") else GOLD),
+            ("后台服务", "已连接" if self.link else "未连接", GREEN if self.link else GOLD),
+            ("写入权限", "正常" if self.valid else "目录不可写", GREEN if self.valid else RED),
+        ]
+        st_box = tk.Frame(body, bg=PANEL, padx=16, pady=12)
+        st_box.pack(fill="x")
+        for k, v, col in status_lines:
+            row_f = tk.Frame(st_box, bg=PANEL)
+            row_f.pack(fill="x", pady=2)
+            label(row_f, k, 13, MUTED, width=9, anchor="w").pack(side="left")
+            label(row_f, v, 13, col, anchor="w").pack(side="left", padx=(6, 0))
+        for err_key in ("capture_err", "input_err"):
+            if r.get(err_key):
+                label(st_box, f"原因：{r[err_key]}", 12, GOLD, anchor="w", justify="left", wraplength=460).pack(fill="x", pady=(6, 0))
+
+        label(body, "第 1 步：这样启动游戏（只用设置一次）", 14, GOLD, True, anchor="w").pack(fill="x", pady=(16, 6))
+        step1 = tk.Frame(body, bg=PANEL, padx=16, pady=12)
+        step1.pack(fill="x")
+        label(step1, "Lutris 用户", 13, TEXT, True, anchor="w").pack(fill="x")
+        label(step1, "1. 游戏设置 → 运行选项 → 开启 Gamescope，宽高都填 1920 × 1080", 12, MUTED, anchor="w").pack(fill="x", pady=(2, 0))
+        label(step1, "2. 系统选项 → 环境变量 → 添加 OBS_VKCAPTURE = 1（需先安装 obs-vkcapture）", 12, MUTED, anchor="w").pack(fill="x", pady=(1, 0))
+        label(step1, "   注：实测 dwproton-11.0-19 在 gamescope 下还需添加：", 12, MUTED, anchor="w").pack(fill="x", pady=(3, 0))
+        label(step1, "   VKD3D_CONFIG = no_descriptor_heap  、  WINE_DISABLE_VULKAN_OPWR = 1", 11, GOLD, anchor="w").pack(fill="x", pady=(1, 0))
+
+        steam_cmd = "gamescope -w 1920 -h 1080 -W 1920 -H 1080 -- env OBS_VKCAPTURE=1 VKD3D_CONFIG=no_descriptor_heap WINE_DISABLE_VULKAN_OPWR=1 %command%"
+        label(step1, "Steam 启动项（整行复制粘贴）", 13, TEXT, True, anchor="w").pack(fill="x", pady=(10, 4))
+        cmd_row = tk.Frame(step1, bg=CARD, padx=10, pady=6)
+        cmd_row.pack(fill="x")
+        cmd_entry = tk.Entry(
+            cmd_row, bg=CARD, fg=TEXT, readonlybackground=CARD,
+            font=font(11, False, "DejaVu Sans Mono"), bd=0, highlightthickness=0, width=48,
         )
-        info += "\n点击助手    " + (
-            "已连接" if self.link else "开始竞秘时请求管理员权限"
-        )
-        info += "\n运行目录    " + ("可写" if self.valid else "请解压到可写目录")
-        info += "\n\n请打开中文版游戏，推荐窗口或无边框模式。\n竞秘请进入角色、选关或对局页面。咖啡请先打开对应营业页。\n\n运行时请勿移动鼠标或最小化游戏。咖啡需要保持前台。按 F8 停止。\n竞秘默认自动领奖，每次需 5 行程，不购买补充。日常营业会消耗空闲行程领取奖励。\n日常·速刷每次领奖消耗 20 行程，峰值营业按当前选择自动领奖，行程消耗以游戏显示为准。\n两种循环模式均在行程不足时停止，不自动补充。"
-        messagebox.showinfo("环境检查与操作说明", info, parent=self)
+        cmd_entry.insert(0, steam_cmd)
+        cmd_entry.config(state="readonly")
+        cmd_entry.pack(side="left", fill="x", expand=True)
+
+        def copy_steam():
+            self.clipboard_clear()
+            self.clipboard_append(steam_cmd)
+            self.toast("已复制 Steam 启动项")
+
+        copy_lbl = label(cmd_row, "复制", 12, GOLD, True, cursor="hand2")
+        copy_lbl.pack(side="right", padx=(8, 0))
+        copy_lbl.bind("<Button-1>", lambda _e: copy_steam())
+
+        label(body, "第 2 步：进入游戏页面并开始", 14, GOLD, True, anchor="w").pack(fill="x", pady=(14, 6))
+        step2 = tk.Frame(body, bg=PANEL, padx=16, pady=10)
+        step2.pack(fill="x")
+        label(step2, "•  游戏语言选「简体中文」，画面分辨率 1920 × 1080", 12, TEXT, anchor="w").pack(fill="x", pady=1)
+        label(step2, "•  竞秘：停在角色、选关或对局页面；咖啡：打开对应营业页", 12, TEXT, anchor="w").pack(fill="x", pady=1)
+        label(step2, "•  点「开始」或按 F7 启动，按 F8 随时停止", 12, TEXT, anchor="w").pack(fill="x", pady=1)
+
+        more_box = tk.Frame(body, bg=PANEL, padx=16, pady=10)
+        label(more_box, "•  不想安装 obs-vkcapture：主界面「抓取」改选 PipeWire（无需环境变量）", 12, MUTED, anchor="w", justify="left", wraplength=540).pack(fill="x", pady=2)
+        label(more_box, "•  不用 gamescope：主界面「输入」改选 uinput（需 /dev/uinput 读写权限）", 12, MUTED, anchor="w", justify="left", wraplength=540).pack(fill="x", pady=2)
+
+        shown = {"v": False}
+        btns = tk.Frame(body, bg=BG)
+        btns.pack(fill="x", pady=(12, 0))
+        toggle_lbl = label(btns, "更多方式 / 高级参数 ▸", 12, MUTED, cursor="hand2")
+        toggle_lbl.pack(side="left", pady=6)
+
+        def toggle_more(_e=None):
+            shown["v"] = not shown["v"]
+            if shown["v"]:
+                more_box.pack(fill="x", pady=(8, 0), before=btns)
+                toggle_lbl.config(text="收起高级参数 ▾")
+            else:
+                more_box.pack_forget()
+                toggle_lbl.config(text="更多方式 / 高级参数 ▸")
+
+        toggle_lbl.bind("<Button-1>", toggle_more)
+        Button(btns, "知道了", win.destroy, True, w=96, height=36).pack(side="right")
 
     def lines(self):
         return tail(CARD_LOG if self.page == "card" else COFFEE_LOG)
@@ -733,10 +770,7 @@ class App(tk.Tk):
     def open_log(self, event):
         path = CARD_LOG if self.page == "card" else COFFEE_LOG
         if path.is_file():
-            if IS_LINUX:
-                subprocess.Popen(["xdg-open", str(path)])
-            else:
-                os.startfile(path)
+            subprocess.Popen(["xdg-open", str(path)])
         else:
             self.toast("首次运行后生成日志")
 
@@ -747,6 +781,21 @@ class App(tk.Tk):
         self.clipboard_clear()
         self.clipboard_append("\n".join(lines[-60:]))
         self.toast("已复制最近的记录")
+
+    def clear_log(self, event):
+        if self.demo:
+            return self.toast("预览模式不会修改日志")
+        path = CARD_LOG if self.page == "card" else COFFEE_LOG
+        if not path.is_file() or path.stat().st_size == 0:
+            return self.toast("暂无可清除的记录")
+        try:
+            with path.open("w", encoding="utf-8"):
+                pass
+        except OSError as e:
+            return self.toast(f"清除失败：{e}")
+        self.log_key = None
+        self.refresh()
+        self.toast("已清除运行记录")
 
     def note(self, msg, coffee=False):
         """Put a failure where the user looks: a line in 运行记录 (and a toast)."""
@@ -783,13 +832,13 @@ class App(tk.Tk):
         if proc.poll() is None:
             return
         if self.log_size(CARD_LOG) > pos:
-            return  # it logged something itself (a STOP reason, …): that line already explains
+            return
         why = self.crash_text("card")
         self.note(f"启动失败：竞秘脚本刚启动就退出了（代码 {proc.returncode}）。"
-                  + (f"原因：{why}" if why else "可能被杀毒软件拦截，请把本程序加入信任后重试。"))
+                  + (f"原因：{why}" if why else "请检查 pilot_run.txt 或环境依赖。"))
 
     def check_coffee(self, pos, deadline):
-        """Coffee starts elevated (no process handle): wait up to ~40 s for its flag or first log line."""
+        """Wait up to ~40 s for coffee script flag or first log line."""
         if coffee_running() or self.log_size(COFFEE_LOG) != pos:
             return
         why = self.crash_text("coffee")
@@ -797,7 +846,7 @@ class App(tk.Tk):
             self.after(4000, lambda: self.check_coffee(pos, deadline))
             return
         self.note("启动失败：咖啡脚本没有运行起来。"
-                  + (f"原因：{why}" if why else "可能是管理员权限没通过，或被杀毒软件拦截。"), coffee=True)
+                  + (f"原因：{why}" if why else "请检查 clicker.py 服务和 coffee_error.txt。"), coffee=True)
 
     def card_active(self):
         if self.proc and self.proc.poll() is None:
@@ -829,63 +878,28 @@ class App(tk.Tk):
         try:
             if self.page == "card":
                 if not clicker_up():
-                    if IS_LINUX:
-                        subprocess.Popen(
-                            sub("clicker"),
-                            cwd=str(ROOT),
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                        )
-                    else:
-                        exe, args = (
-                            (sys.executable, "clicker")
-                            if FROZEN
-                            else (
-                                str(PY.with_name("pythonw.exe")),
-                                f'-I "{ROOT / "clicker.py"}"',
-                            )
-                        )
-                        if (
-                            ctypes.windll.shell32.ShellExecuteW(
-                                None, "runas", exe, args, str(ROOT), 1
-                            )
-                            <= 32
-                        ):
-                            raise OSError("没有启动：管理员权限被取消。点击助手需要管理员权限，弹窗时请点「是」")
-                    self.toast("正在启动点击助手…")
+                    subprocess.Popen(
+                        sub("clicker"),
+                        cwd=str(ROOT),
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    self.toast("正在启动抓帧/输入助手…")
                     self.until = time.monotonic() + 18
                     self.after(350, self.wait_helper)
                     return
                 self.launch_card()
             else:
                 (COFFEE_DIR / "stop.flag").unlink(missing_ok=True)
-                if IS_LINUX:
-                    cmd = [str(PY), "-B", str(COFFEE_DIR / "coffee.py")]
-                    if self.mode.get() in ("peak", "fast"):
-                        cmd.append(self.mode.get())
-                    subprocess.Popen(
-                        cmd,
-                        cwd=str(COFFEE_DIR),
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
-                else:
-                    suffix = {"peak": " peak", "fast": " fast"}.get(self.mode.get(), "")
-                    exe, args = (
-                        (sys.executable, "coffee" + suffix)
-                        if FROZEN
-                        else (
-                            str(PY.with_name("pythonw.exe")),
-                            f'-B "{COFFEE_DIR / "coffee.py"}"' + suffix,
-                        )
-                    )
-                    if (
-                        ctypes.windll.shell32.ShellExecuteW(
-                            None, "runas", exe, args, str(COFFEE_DIR), 1
-                        )
-                        <= 32
-                    ):
-                        raise OSError("没有启动：管理员权限被取消。咖啡脚本需要管理员权限，弹窗时请点「是」")
+                cmd = [str(PY), "-B", str(COFFEE_DIR / "coffee.py")]
+                if self.mode.get() in ("peak", "fast"):
+                    cmd.append(self.mode.get())
+                subprocess.Popen(
+                    cmd,
+                    cwd=str(COFFEE_DIR),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
                 self.pending = time.monotonic() + 6
                 pos, deadline = self.log_size(COFFEE_LOG), time.monotonic() + 40
                 self.after(12000, lambda: self.check_coffee(pos, deadline))
@@ -908,8 +922,8 @@ class App(tk.Tk):
             return
         else:
             why = self.crash_text("clicker")
-            self.note("启动失败：点击助手 18 秒没有响应。"
-                      + (f"原因：{why}" if why else "可能被杀毒软件拦截，或本机端口 47321 被占用。请把本程序加入杀毒软件信任后重试。"))
+            self.note("启动失败：抓帧/输入助手 18 秒没有响应。"
+                      + (f"原因：{why}" if why else "请检查端口 47321 是否被占用及 clicker.log。"))
         self.busy = False
         self.refresh()
 
@@ -921,19 +935,15 @@ class App(tk.Tk):
             return self.note("没有启动：已有任务在运行，请先停止")
         args = sub("card") + (["--rewards"] if self.rewards.get() else [])
         args.append("--enhanced")
-        if not self.verify_selection.get():
-            args.append("--skip-selection-check")
         pos = self.log_size(CARD_LOG)
         with open(ROOT / "pilot_run.txt", "a", encoding="utf8") as out:
-            popen_kw = dict(
+            self.proc = subprocess.Popen(
+                args,
                 cwd=str(ROOT),
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 env={**os.environ, "PYTHONIOENCODING": "utf-8:replace", "PYTHONUTF8": "1"},
             )
-            if not IS_LINUX:
-                popen_kw["creationflags"] = subprocess.CREATE_NO_WINDOW
-            self.proc = subprocess.Popen(args, **popen_kw)
         self.after(8000, lambda p=self.proc: self.check_card(p, pos))
 
     def stop(self):
@@ -1005,10 +1015,8 @@ class App(tk.Tk):
         if card:
             start_title = "开始竞秘"
             self.reward_hint.config(text="每次 5 行程，不补充")
-            self.verify.config(fg=TEXT if self.verify_selection.get() else GOLD)
             mode = "自动领奖" if self.rewards.get() else "跳过领奖"
-            caption = ("逐关挑战，通关后切换角色" if self.verify_selection.get()
-                       else "已关闭选牌校验，漏点可能导致出错牌")
+            caption = "逐关挑战，通关后切换角色"
         else:
             mode, _, caption = COFFEE_MODES[self.mode.get()]
             start_title = ("开始" if self.mode.get() == "daily" else "开始循环 · ") + mode
@@ -1028,8 +1036,17 @@ class App(tk.Tk):
                 )
             )
         )
-        for c in [self.reward, self.verify, *self.controls]:
+        for c in [self.reward, self.capture_menu, self.input_menu, *self.controls]:
             c.config(state="disabled" if running or self.busy else "normal")
+        r = self.last_ping or {}
+        if r.get("ok"):
+            cb, ib = r.get("capture_backend", "none"), r.get("input_backend", "none")
+            self.backend_badge.config(
+                text=f"{cb} + {ib}",
+                fg=GREEN if (cb != "none" and ib != "none") else GOLD,
+            )
+        else:
+            self.backend_badge.config(text="未连接", fg=MUTED)
         for m in self.mode_cards:
             m.set(not (running or self.busy))
         self.start_btn.set(
@@ -1114,21 +1131,20 @@ class App(tk.Tk):
             except OSError:
                 self.valid = False
             self.first = False
-        self.link = clicker_up() if game_status()[0] else False
+        self.last_ping = clicker_ping()
+        self.link = bool(self.last_ping and self.last_ping.get("ok"))
         self.refresh()
         self.after(1200, self.tick)
 
 
 if __name__ == "__main__":
-    for stream in (sys.stdout, sys.stderr):  # Traditional Chinese Windows (cp950) cannot print 简体: it crashed the card script
+    for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError, OSError):
             pass
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
-    if (
-        mode == "selftest"
-    ):  # SilverPalace.exe selftest: check every part loads and OCR works, touch nothing
+    if mode == "selftest":
         out = []
         try:
             sys.path.insert(0, str(ROOT))
@@ -1138,24 +1154,13 @@ if __name__ == "__main__":
 
             im = Image.new("RGB", (400, 120), "white")
             try:
-                font = ImageFont.truetype(
-                    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc" if IS_LINUX else "msyh.ttc",
-                    40,
-                )
+                font = ImageFont.truetype("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 40)
                 sample = "竞秘成功 1234"
             except OSError:
-                try:
-                    font = ImageFont.truetype("arial.ttf", 40)
-                except OSError:
-                    font = ImageFont.load_default(size=40)
+                font = ImageFont.load_default(size=40)
                 sample = "Score 1234"
-            ImageDraw.Draw(im).text(
-                (20, 30),
-                sample,
-                fill="black",
-                font=font,
-            )
-            p = os.path.join(os.environ.get("TEMP", "."), "sp_selftest.png")
+            ImageDraw.Draw(im).text((20, 30), sample, fill="black", font=font)
+            p = os.path.join(tempfile.gettempdir(), "sp_selftest.png")
             im.save(p)
             out.append("ocr: " + " | ".join(l["t"] for l in look.ocr(p)))
             out.append("backend: " + str(look._last_backend))
@@ -1166,20 +1171,14 @@ if __name__ == "__main__":
             import traceback
 
             out.append(traceback.format_exc())
-        (Path(os.environ.get("TEMP", ".")) / "sp_selftest.txt").write_text(
-            "\n".join(out), encoding="utf-8"
-        )
+        (Path(tempfile.gettempdir()) / "sp_selftest.txt").write_text("\n".join(out), encoding="utf-8")
         sys.exit()
-    if mode in (
-        "card",
-        "coffee",
-        "clicker",
-    ):  # SilverPalace.exe <mode>: run one part without the window
+    if mode in ("card", "coffee", "clicker"):
         if sys.stdout is None:
             sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
         sys.path.insert(0, str(ROOT))
         sys.path.insert(1, str(ROOT / "coffee"))
-        crash = ROOT / f"{mode}_error.txt"  # the window shows this in 运行记录 if the part dies
+        crash = ROOT / f"{mode}_error.txt"
         crash.unlink(missing_ok=True)
         try:
             if mode == "card":
@@ -1201,28 +1200,12 @@ if __name__ == "__main__":
             crash.write_text(traceback.format_exc(), encoding="utf-8")
             raise
     else:
-        if "--preview" not in sys.argv and not elevate():  # not administrator: an elevated copy was started (or refused)
+        _app_lock = open(ROOT / "app.lock", "a+")
+        try:
+            fcntl.flock(_app_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            _app_lock.close()
             sys.exit()
-        _app_lock = None
-        if IS_LINUX:
-            import fcntl
-            _app_lock = open(ROOT / "app.lock", "a+")
-            try:
-                fcntl.flock(_app_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                _app_lock.close()
-                sys.exit()
-        else:
-            u = (
-                ctypes.windll.user32
-            )  # one window only: a second launch just brings the open one forward
-            ctypes.windll.kernel32.CreateMutexW(None, False, "SilverPalaceAutoHelper")
-            if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-                h = u.FindWindowW(None, "SilverPalace 自动助手")
-                if h:
-                    u.ShowWindow(h, 9)
-                    u.SetForegroundWindow(h)
-                sys.exit()
         try:
             App().mainloop()
         except Exception:
@@ -1233,5 +1216,4 @@ if __name__ == "__main__":
             )
             raise
         finally:
-            if _app_lock is not None:
-                _app_lock.close()
+            _app_lock.close()

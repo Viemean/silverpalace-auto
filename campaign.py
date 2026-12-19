@@ -4,7 +4,7 @@
 - 行程不足/补充 popup: always 取消
 - character fully cleared (已通关 3/3): stop and save char_done.png (arrow not verified yet)
 Stops on F8, 5 losses in a row, or 6 consecutive errors. Log: auto.log"""
-import ctypes, json, re, sys, time
+import fcntl, json, re, sys, time
 import os
 from pathlib import Path
 root = Path(__file__).resolve().parent; sys.path.insert(0, str(root))
@@ -20,13 +20,8 @@ def click(x, y, wait=4):
 def nap(s):  # a watchdog kick during a pause must not kill the run
     try: time.sleep(s)
     except KeyboardInterrupt: pass
-IS_LINUX = sys.platform.startswith("linux")
 def f8():
-    if (root / "card.stop").exists():
-        return True
-    if IS_LINUX:
-        return False
-    return bool(ctypes.windll.user32.GetAsyncKeyState(0x77) & 0x8001)
+    return (root / "card.stop").exists()
 
 def stamina(ls):
     for item in ls:
@@ -67,31 +62,11 @@ def main():
     pilot.VERIFY_SELECTION = '--skip-selection-check' not in sys.argv
     if not pilot.VERIFY_SELECTION:
         log('选牌后校验已关闭，漏点可能导致出错牌')
-    if IS_LINUX:
-        import fcntl
-        lock_file = open(root / 'campaign.lock', 'a+')
-        try:
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            lock_file.close()
-            return log('STOP 无法独占竞秘任务')
-        pid = root / 'campaign.pid'
-        try:
-            (root / 'card.stop').unlink(missing_ok=True)
-            pid.write_text(str(os.getpid()))
-            _main()
-        finally:
-            pid.unlink(missing_ok=True)
-            try:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-            finally:
-                lock_file.close()
-        return
-    kernel = ctypes.windll.kernel32
-    kernel.CreateMutexW.restype = ctypes.c_void_p
-    mutex = kernel.CreateMutexW(None, False, r'Local\SilverPalaceCampaign')
-    if not mutex or kernel.GetLastError() == 183:
-        if mutex: kernel.CloseHandle(ctypes.c_void_p(mutex))
+    lock_file = open(root / 'campaign.lock', 'a+')
+    try:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock_file.close()
         return log('STOP 无法独占竞秘任务')
     pid = root / 'campaign.pid'
     try:
@@ -100,7 +75,10 @@ def main():
         _main()
     finally:
         pid.unlink(missing_ok=True)
-        kernel.CloseHandle(ctypes.c_void_p(mutex))
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        finally:
+            lock_file.close()
 
 def _main():
     losses = errors = 0; last = None

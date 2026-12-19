@@ -3,21 +3,76 @@
 from __future__ import annotations
 
 import array
+import ctypes
 import errno
 import fcntl
 import io
 import mmap
 import os
 import select
+import shutil
 import socket
 import struct
+import subprocess
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw
+
+
+def _compile_unpack_lib(c_src: Path, so_path: Path) -> bool:
+    if not c_src.is_file():
+        return False
+    cc = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+    if not cc:
+        return False
+    tmp = so_path.with_suffix(".so.tmp")
+    cmd = [cc, "-O3", "-march=x86-64-v3", "-flto", "-shared", "-fPIC", str(c_src), "-o", str(tmp)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=30)
+        if r.returncode != 0:
+            # 旧 CPU 不支持 x86-64-v3 时回退到 native 编译
+            cmd_fb = [cc, "-O3", "-march=native", "-shared", "-fPIC", str(c_src), "-o", str(tmp)]
+            r = subprocess.run(cmd_fb, capture_output=True, timeout=30)
+        if r.returncode == 0 and tmp.is_file():
+            tmp.replace(so_path)
+            return True
+    except (OSError, subprocess.SubprocessError):
+        pass
+    tmp.unlink(missing_ok=True)
+    return False
+
+
+def _load_unpack_lib():
+    here = Path(__file__).resolve().parent
+    so = here / "libvkcapture_unpack.so"
+    c_src = here / "linux_vkcapture_unpack.c"
+
+    def _bind(path: Path):
+        lib = ctypes.CDLL(str(path))
+        fn = lib.unpack_2101010_to_rgb
+        fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        fn.restype = None
+        return fn
+
+    if so.is_file():
+        try:
+            return _bind(so)
+        except (OSError, AttributeError):
+            pass
+    if _compile_unpack_lib(c_src, so):
+        try:
+            return _bind(so)
+        except (OSError, AttributeError):
+            pass
+    return None
+
+
+_UNPACK_2101010 = _load_unpack_lib()
 
 ABSTRACT_SOCKET = b"\x00/com/obsproject/vkcapture"
 
@@ -45,6 +100,10 @@ DRM_FORMAT_XRGB8888 = _fourcc("X", "R", "2", "4")
 DRM_FORMAT_ARGB8888 = _fourcc("A", "R", "2", "4")
 DRM_FORMAT_XBGR8888 = _fourcc("X", "B", "2", "4")
 DRM_FORMAT_ABGR8888 = _fourcc("A", "B", "2", "4")
+DRM_FORMAT_XRGB2101010 = _fourcc("X", "R", "3", "0")
+DRM_FORMAT_ARGB2101010 = _fourcc("A", "R", "3", "0")
+DRM_FORMAT_XBGR2101010 = _fourcc("X", "B", "3", "0")
+DRM_FORMAT_ABGR2101010 = _fourcc("A", "B", "3", "0")
 
 
 @dataclass
@@ -150,18 +209,50 @@ class VkCaptureServer:
             need = f.offset + f.stride * f.height
             if need > len(f.mm):
                 return None
+            is_2101010 = f.fmt in (
+                DRM_FORMAT_XBGR2101010,
+                DRM_FORMAT_ABGR2101010,
+                DRM_FORMAT_XRGB2101010,
+                DRM_FORMAT_ARGB2101010,
+            )
+            swap_rb = 0 if f.fmt in (DRM_FORMAT_XBGR2101010, DRM_FORMAT_ABGR2101010) else 1
+            if is_2101010 and _UNPACK_2101010 is not None:
+                rgb = np.empty((f.height, f.width, 3), dtype=np.uint8)
+                view = np.frombuffer(f.mm, dtype=np.uint8, count=f.stride * f.height, offset=f.offset)
+                _dmabuf_sync(f.fd, SYNC_START_READ)
+                try:
+                    _UNPACK_2101010(view.ctypes.data, f.stride, rgb.ctypes.data, f.width, f.height, swap_rb)
+                finally:
+                    _dmabuf_sync(f.fd, SYNC_END_READ)
+                    del view
+                if f.flip:
+                    rgb = np.ascontiguousarray(rgb[::-1])
+                return rgb
             _dmabuf_sync(f.fd, SYNC_START_READ)
             try:
                 # 对显存 mmap 先做一次顺序整块拷贝到主机内存，避免花式索引触发逐字节 PCIe 读取
                 buf = bytes(memoryview(f.mm)[f.offset : need])
             finally:
                 _dmabuf_sync(f.fd, SYNC_END_READ)
-            rows = np.frombuffer(buf, dtype=np.uint8).reshape(f.height, f.stride)
-            pixels = rows[:, : f.width * 4].reshape(f.height, f.width, 4)
-            if f.fmt in (DRM_FORMAT_XBGR8888, DRM_FORMAT_ABGR8888):
-                rgb = cv2.cvtColor(pixels, cv2.COLOR_RGBA2RGB)
+            if is_2101010:
+                u32 = np.frombuffer(buf, dtype=np.uint8).reshape(f.height, f.stride)[:, : f.width * 4].view(np.uint32).reshape(f.height, f.width)
+                rgb = np.empty((f.height, f.width, 3), dtype=np.uint8)
+                # 小端序 2101010: AB30/XB30 为 R[9:0] G[19:10] B[29:20]；AR30/XR30 为 B[9:0] G[19:10] R[29:20]
+                if not swap_rb:
+                    rgb[:, :, 0] = u32 >> 2
+                    rgb[:, :, 1] = u32 >> 12
+                    rgb[:, :, 2] = u32 >> 22
+                else:
+                    rgb[:, :, 0] = u32 >> 22
+                    rgb[:, :, 1] = u32 >> 12
+                    rgb[:, :, 2] = u32 >> 2
             else:
-                rgb = cv2.cvtColor(pixels, cv2.COLOR_BGRA2RGB)
+                rows = np.frombuffer(buf, dtype=np.uint8).reshape(f.height, f.stride)
+                pixels = rows[:, : f.width * 4].reshape(f.height, f.width, 4)
+                if f.fmt in (DRM_FORMAT_XBGR8888, DRM_FORMAT_ABGR8888):
+                    rgb = cv2.cvtColor(pixels, cv2.COLOR_RGBA2RGB)
+                else:
+                    rgb = cv2.cvtColor(pixels, cv2.COLOR_BGRA2RGB)
             if f.flip:
                 rgb = np.ascontiguousarray(rgb[::-1])
             return rgb

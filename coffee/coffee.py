@@ -1,21 +1,11 @@
 """SilverPalace 咖啡工坊，适用中文 16:9 界面。F8 停止。"""
 
-import ctypes as c
 import json, re, socket, sys, time, os
 from pathlib import Path
 import cv2, numpy as np
 
-IS_LINUX = sys.platform.startswith("linux")
 ROOT = Path(__file__).resolve().parent
 os.chdir(ROOT)
-if not IS_LINUX:
-    from ctypes import wintypes as w
-    from PIL import ImageGrab
-    u = c.windll.user32
-    u.SetProcessDPIAware()
-else:
-    w = None
-    u = None
 cv2.setNumThreads(2)
 with np.load("ui.npz", allow_pickle=False) as data:
     UI = dict(data)
@@ -50,81 +40,41 @@ RUNNING = ROOT / "running.flag"  # exists while the script runs, so the GUI can 
 
 
 def _key(vk, scan, down):
-    if IS_LINUX:
-        name = {32: "space", 0x1B: "esc"}.get(vk)
-        if name is None:
-            raise SystemExit(f"不支持的按键：{vk}")
-        r = _linux_cmd({"op": "key", "key": name, "down": bool(down)})
-        if not r.get("ok"):
-            raise SystemExit(f"按键失败：{r.get('err', r)}")
-        return
-    u.keybd_event(vk, scan, 0 if down else 2, 0)
+    name = {32: "space", 0x1B: "esc"}.get(vk)
+    if name is None:
+        raise SystemExit(f"不支持的按键：{vk}")
+    r = _linux_cmd({"op": "key", "key": name, "down": bool(down)})
+    if not r.get("ok"):
+        raise SystemExit(f"按键失败：{r.get('err', r)}")
 
 
 def check_stop():
     if STOP.exists():
         raise SystemExit("已停止（界面上点了停止）")
-    if IS_LINUX:
-        return
-    if u.GetAsyncKeyState(0x77) & 0x8001:
-        raise SystemExit("已停止，按下 F8")
 
 
 def check():
     check_stop()
-    if IS_LINUX:
-        return
-    if u.GetForegroundWindow() != h or u.IsIconic(h):
-        raise SystemExit("已停止，游戏失去焦点")
 
 
 def screen():
     check()
-    if IS_LINUX:
-        data = _linux_cmd({"op": "raw_frame"})
-        if not data.startswith(b"RAW1") or len(data) < 12:
-            raise SystemExit("无法获取游戏画面，请确认 clicker.py 与游戏均已启动")
-        w_px = int.from_bytes(data[4:8], "little")
-        h_px = int.from_bytes(data[8:12], "little")
-        rgb = np.frombuffer(data, dtype=np.uint8, offset=12).reshape((h_px, w_px, 3))
-        arr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-        check()
-        return arr if (w_px, h_px) == (1920, 1080) else cv2.resize(arr, (1920, 1080))
-    p = w.POINT()
-    u.ClientToScreen(h, c.byref(p))
-    x, y = p.x, p.y
-    r = w.RECT()
-    u.GetClientRect(h, c.byref(r))
-    W, H = r.right, r.bottom
-    if abs(W / H - 16 / 9) > 0.01:
-        raise SystemExit("请使用 16:9 游戏窗口")
-    a = np.asarray(ImageGrab.grab((x, y, x + W, y + H), all_screens=True))
+    data = _linux_cmd({"op": "raw_frame"})
+    if not data.startswith(b"RAW1") or len(data) < 12:
+        raise SystemExit("无法获取游戏画面，请确认 clicker.py 与游戏均已启动")
+    w_px = int.from_bytes(data[4:8], "little")
+    h_px = int.from_bytes(data[8:12], "little")
+    rgb = np.frombuffer(data, dtype=np.uint8, offset=12).reshape((h_px, w_px, 3))
+    arr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
     check()
-    return cv2.resize(cv2.cvtColor(a, cv2.COLOR_RGB2BGR), (1920, 1080))
+    return arr if (w_px, h_px) == (1920, 1080) else cv2.resize(arr, (1920, 1080))
 
 
 def click(x, y):
     check()
-    if IS_LINUX:
-        r = _linux_cmd({"op": "click", "x": int(round(x)), "y": int(round(y))})
-        if not r.get("ok"):
-            raise SystemExit(f"点击失败：{r.get('err', r)}")
-        time.sleep(0.08)
-        return
-    r = w.RECT()
-    u.GetClientRect(h, c.byref(r))
-    p = w.POINT(round(x * r.right / 1920), round(y * r.bottom / 1080))
-    u.ClientToScreen(h, c.byref(p))
-    u.SetCursorPos(p.x, p.y)
-    time.sleep(0.065)
-    q = w.POINT()
-    u.GetCursorPos(c.byref(q))
-    check()
-    if abs(p.x - q.x) > 5 or abs(p.y - q.y) > 5 or u.WindowFromPoint(q) != h:
-        raise SystemExit("鼠标移动或窗口被遮挡，已停止")
-    u.mouse_event(2, 0, 0, 0, 0)
-    time.sleep(0.045)
-    u.mouse_event(4, 0, 0, 0, 0)
+    r = _linux_cmd({"op": "click", "x": int(round(x)), "y": int(round(y))})
+    if not r.get("ok"):
+        raise SystemExit(f"点击失败：{r.get('err', r)}")
     time.sleep(0.08)
 
 
@@ -268,43 +218,12 @@ def foam(a):
 
 
 def run():
-    global h
-    if IS_LINUX:
-        try:
-            st = _linux_cmd({"op": "ping"})
-        except OSError as e:
-            raise SystemExit(f"点击助手 clicker.py 未运行：{e}")
-        if not st.get("vk") or not st.get("ei"):
-            raise SystemExit("未检测到游戏画面或输入通道")
-        h = 1
-    else:
-        h = 0
-        for title in ("SilverPalace  ", "SilverPalace"):
-            k = 0
-            while not h:
-                k = u.FindWindowExW(None, k, None, title)
-                if not k:
-                    break
-                cls = c.create_unicode_buffer(64)
-                u.GetClassNameW(k, cls, 64)
-                if cls.value not in ("CabinetWClass", "ExploreWClass"):
-                    h = k
-        if not h:
-            raise SystemExit("没有找到 SilverPalace 窗口")
-        if u.IsIconic(h):
-            u.ShowWindow(h, 9)
-        u.SetForegroundWindow(h)
-        for i in range(60):
-            check_stop()
-            if u.GetForegroundWindow() == h:
-                break
-            if i == 4:
-                log("等待游戏窗口到前台，可以点一下游戏窗口")
-            u.keybd_event(0x12, 0, 0, 0)
-            u.SetForegroundWindow(h)
-            u.keybd_event(0x12, 0, 2, 0)
-            time.sleep(0.25)
-        time.sleep(0.8)
+    try:
+        st = _linux_cmd({"op": "ping"})
+    except OSError as e:
+        raise SystemExit(f"抓帧/输入助手 clicker.py 未运行：{e}")
+    if not st.get("vk") or not st.get("ei"):
+        raise SystemExit("未检测到游戏画面或输入通道")
     log("开始，F8 停止")
     peak = sys.argv[1:2] == ["peak"]
     # 速刷：反复打日常营业最后一关「理论与实践」，做完前 5 杯就退出经营，拿 1 星领奖（每局 20 体力）
@@ -676,16 +595,8 @@ def run():
                 raise SystemExit("无法确认选择，已停止")
             log("选择", step, items, got)
             click(*tile(missing[0]))
-            if IS_LINUX:
-                check()
-                _linux_cmd({"op": "move", "x": round(0.7 * 1920), "y": round(0.78 * 1080)})
-            else:
-                r = w.RECT()
-                u.GetClientRect(h, c.byref(r))
-                p = w.POINT(round(0.7 * r.right), round(0.78 * r.bottom))
-                u.ClientToScreen(h, c.byref(p))
-                check()
-                u.SetCursorPos(p.x, p.y)
+            check()
+            _linux_cmd({"op": "move", "x": round(0.7 * 1920), "y": round(0.78 * 1080)})
             time.sleep(0.115)
             continue
         if match(a, "next") > 0.68 and a[976:1000, 1650:1720, 1].max() > 195:

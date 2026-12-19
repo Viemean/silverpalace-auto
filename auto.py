@@ -3,7 +3,8 @@ Loop: read screen by local OCR -> act. Stops (exit code) on: unknown screen 3x, 
 rank glyph, lose, run settlement (never auto-confirms), F8 key held.
   python -X utf8 auto.py            # play until the run ends
   python -X utf8 auto.py --rounds 1 # stop after one round (testing)"""
-import ctypes, json, os, random, re, sys, time
+import json, os, random, re, sys, time
+from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import look, recog, advise, game
 from act import act
@@ -36,11 +37,7 @@ def log(*a):
     open(LOG, 'a', encoding='utf-8').write(s + '\n')
 
 def stop_key():
-    if (Path(__file__).resolve().parent / 'card.stop').exists():
-        return True
-    if sys.platform.startswith('linux'):
-        return False
-    return bool(ctypes.windll.user32.GetAsyncKeyState(0x77) & 0x8000)
+    return (Path(__file__).resolve().parent / 'card.stop').exists()
 
 def save(st): json.dump(st, open(advise.STATE, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 

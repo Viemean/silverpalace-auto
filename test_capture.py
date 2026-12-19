@@ -20,7 +20,6 @@ class GrabTests(unittest.TestCase):
         frames = iter(frames)
         def bg(path): Image.new('RGB', next(frames)).save(path); return True
         with patch.object(capture, 'find_window', return_value=1), \
-             patch.object(capture.u, 'IsIconic', return_value=0), \
              patch.object(capture, 'client_rect', side_effect=rects), \
              patch.object(capture, 'bg_shot', side_effect=bg), \
              patch.object(capture.time, 'sleep') as sleep:
@@ -34,7 +33,7 @@ class GrabTests(unittest.TestCase):
         (_, _), naps = self.grab([rect(1280, 720), rect(1920, 1080)], [(1920, 1080)])
         self.assertEqual(naps, 1)
 
-    def test_retries_small_frame(self):  # window rect fine, but PrintWindow saw another size
+    def test_retries_small_frame(self):  # rect fine, but captured frame saw another size
         (_, _), naps = self.grab([rect(1920, 1080)] * 2, [(1280, 720), (1920, 1080)])
         self.assertEqual(naps, 1)
 
