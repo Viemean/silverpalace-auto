@@ -75,7 +75,7 @@ def choose(cards, st, need):
             else:
                 d -= 1
             end = offset + len(picked)
-            hand = tuple(sorted([c for c in hand if c not in picked] + deck[offset:end], key=mc.order))
+            hand = tuple(sorted(mc.take_out(hand, picked) + deck[offset:end], key=mc.order))
             offset = end
             (points, used, boost), combo = max(((score(x, p == 1, d, pairs, fives), x) for x in mc.proposals(hand, owned)),
                                                key=lambda t: t[0][0])

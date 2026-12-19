@@ -1,5 +1,5 @@
 """Shared deterministic multi-play search, independent of simulator and GUI."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from functools import lru_cache
 from itertools import combinations
 import random
@@ -8,14 +8,39 @@ import advise
 import strategy
 
 
+def take_out(hand, picked):
+    """按出现次数从 hand 中移除 picked，保留未被选中的同名重复牌。"""
+    drop = Counter(picked)
+    out = []
+    for c in hand:
+        if drop[c]:
+            drop[c] -= 1
+        else:
+            out.append(c)
+    return out
+
+
 def order(card):
     return -advise.RANKS.index(card[0]), card[1]
 
 
 def unseen(cards, st):
     known = set(cards) | set(st.get('seen', []))
-    return [r+s for r in advise.RANKS if not (st.get('no_face') and r in 'JQK')
-            for s in 'MRSF' if r+s not in known]
+    counts = Counter(c[0] for c in cards) + Counter(c[0] for c in st.get('seen', []))
+    pool = []
+    for r in advise.RANKS:
+        if st.get('no_face') and r in 'JQK':
+            continue
+        # 兼容双花色重复牌组：同一点数在手牌、已出牌与牌库合计不超过 4 张，避免模拟抽出五条
+        left = max(0, 4 - counts[r])
+        for s in 'MRSF':
+            if left <= 0:
+                break
+            card = r + s
+            if card not in known:
+                pool.append(card)
+                left -= 1
+    return pool
 
 
 def groups(hand, alliance):
@@ -32,14 +57,15 @@ def proposals(hand, owned):
     # Cheap follow-up policy. Score representative hands with the real evaluator.
     ranks, suits = groups(hand, '同盟' in owned)
     yield hand[:1]
-    yield hand[:5]
+    if len(hand) < 5 or len({c[0] for c in hand[:5]}) > 1:
+        yield hand[:5]
     pairs = []
     for group in ranks.values():
         if len(group) >= 2:
             pairs.append(group)
             yield tuple(group[:2])
             if len(group) > 2:
-                yield tuple(group)
+                yield tuple(group[:4])
     for a,b in combinations(pairs,2):
         yield tuple(a[:2]+b[:2])
         if len(a)>=3:
@@ -165,7 +191,7 @@ def search(cards, st, need, base, actions, stats):
             else:
                 disc -= 1
             end = offset+len(picked)
-            hand = tuple(sorted([c for c in hand if c not in picked]+deck[offset:end], key=order))
+            hand = tuple(sorted(take_out(hand, picked)+deck[offset:end], key=order))
             offset = end
             (points, used, boost), combo = max(
                 ((score(x, plays == 1, disc, pairs, fives), x) for x in proposals(hand, owned)),
