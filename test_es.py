@@ -26,6 +26,34 @@ class EnhancedTests(unittest.TestCase):
         for change in [dict(fated=True),dict(fated=None),dict(name='双射之冠'),dict(name='饱和集')]:
             self.assertIsNone(ValueShop.refund(dict(k, **change)))
 
+    def test_last_shop_core_competes_on_immediate_value(self):
+        st = dict(knowers=[dict(name='同谋', id='named', paid=5, fated=False)],
+                  slots=1, levels={}, max_disc=3, max_plays=3)
+        for core in ('双射之冠', '饱和集'):
+            for rerolls in (0, 2, 3):
+                with self.subTest(core=core, rerolls=rerolls):
+                    shop = [dict(name=core, price=5), dict(name='加冕', price=5)]
+                    policy = ValueShop(st, 3, 13, TARGETS)
+                    for gain, expected in ((-.2, 'leave'), (0, 'leave'), (.1, 'swap')):
+                        with patch.object(policy, 'value', side_effect=[.6, .6 + gain]):
+                            self.assertEqual(policy.choose(shop[:1], rerolls)[0], expected)
+                    with patch.object(policy, 'value', side_effect=[.6, .7, .8]):
+                        self.assertEqual(policy.choose(shop, rerolls), ('swap', 1, 0))
+                    early = ValueShop(st, 3, 12, TARGETS)
+                    with patch.object(early, 'value', side_effect=[.6, .4, .8]):
+                        self.assertEqual(early.choose(shop, rerolls), ('swap', 0, 0))
+
+    def test_extra_refresh_only_at_final_shop(self):
+        st = dict(knowers=[], slots=1, levels={}, max_disc=3, max_plays=3)
+        for rnd, money, rerolls, expected in (
+                (12, 100, 2, 'leave'), (12, 30, 1, 'reroll'), (12, 29, 1, 'leave'),
+                (13, 6, 2, 'reroll'), (13, 5, 2, 'leave'), (13, 9, 5, 'reroll'),
+                (14, 100, 0, 'leave')):
+            with self.subTest(rnd=rnd, money=money, rerolls=rerolls):
+                policy = ValueShop(st, money, rnd, TARGETS)
+                with patch.object(policy, 'value', return_value=0):
+                    self.assertEqual(policy.choose([], rerolls)[0], expected)
+
     def test_core_swap(self):
         st = dict(knowers=[dict(name='镜中之冠', id='named', paid=5, fated=False)],
                   slots=1, levels={}, max_disc=3, max_plays=3)

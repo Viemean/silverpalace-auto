@@ -141,7 +141,9 @@ class ValueShop:
         free = self.st['slots'] - len(self.st['knowers'])
         if uses_slot and not last:
             pen += p['sigma'] / max(free, 1)
-        return gain - lam * cost - pen + (1e6 if name in CORE else 0), gain
+        # In the last shop there are no future rounds to pay off a growth card.
+        priority = 1e6 if name in CORE and not last else 0
+        return gain - lam * cost - pen + priority, gain
 
 
     def choose(self, shop, rerolls):
@@ -159,6 +161,7 @@ class ValueShop:
         room = (self.st['slots'] > len(self.st['knowers'])
                 or any(self.refund(k) is not None for k in self.st['knowers']))
         reserve = 0 if left == 1 else self.p['reserve']
-        if left > 0 and room and rerolls < self.p['rmax'] and self.money - (4 + rerolls) >= reserve:
+        can_refresh = left == 1 or rerolls < self.p['rmax']
+        if left > 0 and room and can_refresh and self.money - (4 + rerolls) >= reserve:
             return 'reroll', None, None
         return 'leave', None, None
