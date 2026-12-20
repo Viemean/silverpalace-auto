@@ -73,7 +73,7 @@ def proposals(hand, owned):
         if len(b)>=3:
             yield tuple(a[:2]+b[:3])
     for group in suits.values():
-        if len(group)>=5:
+        if len(group)>=5 and len({c[0] for c in group[:5]})>1:
             yield tuple(group[:5])
     high = [v[0] for v in ranks.values()]
     for start in range(len(high)-4):
