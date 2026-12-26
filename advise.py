@@ -74,7 +74,6 @@ def evaluate(cards, st, joy=(), discards=4):
                 elif effect=='加冕' and c[0] in 'KQ':red*=2
                 elif effect in suit_bonus and suit_bonus[effect]==c[1]:red+=3
     un_used=len(cards)-len(used)
-    total_levels=9+sum((st['levels'][h][0]-BASE[h][0])//LAGER_STEP[h] for h in st.get('levels',{}) if h in LAGER_STEP)
     for k in st['knowers']:
         n=k.get('name','')
         if n=='穷途之冠' and discards>=2:red+=15
@@ -82,7 +81,9 @@ def evaluate(cards, st, joy=(), discards=4):
         if n=='储君之冠':blue+=3*len(used);red+=2*len(used)
         if n=='节俭':blue+=25*discards
         if n=='同谋':red+=3*len(names)
-        if n=='公信之冠':red+=2*total_levels
+        if n=='公信之冠':
+            total_levels=9+sum((v[0]-BASE[h][0])//LAGER_STEP[h] for h,v in st.get('levels',{}).items() if h in LAGER_STEP and isinstance(v,(list,tuple)) and v)
+            red+=2*total_levels
         # 孤行之冠与稳定结构均为当次先成长再计分，累计增量记录在 k['red'] 中
         if n=='孤行之冠':red+=5+4*un_used
         if n=='稳定结构' and un_used==2:red+=10

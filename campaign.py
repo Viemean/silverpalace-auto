@@ -103,10 +103,10 @@ def _main():
             if '领取奖励' in t:
                 reward=btn(ls,'领取奖励')
                 retry=btn(ls,'重新挑战')
-                # 兼容通关结算页的“跳过”与“跳过并退出”按钮文案
-                skip=btn(ls,'跳过') or btn(ls,'跳过并退出')
+                skip_plain=btn(ls,'跳过')
+                skip=skip_plain or btn(ls,'跳过并退出')
                 if not reward or not (retry or skip):return log('STOP 结算按钮未确认')
-                lost='失败' in t or bool(retry and not skip and last!='win')
+                lost='失败' in t or bool(retry and not skip_plain and last!='win')
                 if lost:last='loss'
                 energy=stamina(ls)
                 if '--rewards' in sys.argv and not tried and (energy is None or energy>=5):

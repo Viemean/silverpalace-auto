@@ -247,7 +247,8 @@ def shop(st,ls):
         else:
             if market.should_reroll(st, money, turn, count_known=bool(count)) and any(l['t'].strip()=='更换' and abs(l['cx']-748)<25 for l in ls):
                 click(748,967,1.55)
-                if game.money()==money:log('更换未确认');return False
+                after=game.money()
+                if after is None or after>=money:log('更换未确认',money,after);return False
                 for k in st['knowers']:
                     if k['name']=='好事之徒':
                         k['blue']=k.get('blue',0)+20;k['mult']=round(k.get('mult',1.0)+.1,2)

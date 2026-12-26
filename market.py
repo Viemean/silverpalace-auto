@@ -18,13 +18,14 @@ def should_reroll(st, money, turn, count_known=True, refreshed=False):
         return False
     if money >= REROLL_MIN:
         return True
+    slots = st.get('slots', 0)
     progress = re.fullmatch(r'([0-9]+)/([0-9]+)', st.get('cur_round') or '')
-    # 知情者不足 3 个且回合 >= 3 时，余额 >= 14 允许应急刷新 1 次，满 3 个恢复默认刷新门槛
-    if progress and count_known and len(st['knowers']) < 3 and int(progress[1]) >= 3 and turn == 0 and money >= 14:
-        return True
+    if progress and count_known and not refreshed and turn == 0 and money >= 14 and slots > len(st['knowers']) and len(st['knowers']) < 3:
+        rnd, total = map(int, progress.groups())
+        if 3 <= rnd < total:
+            return True
     if not st.get('offline_eval') or refreshed or not count_known or money < 15:
         return False
-    slots = st.get('slots', 0)
     if not progress or not slots or slots - len(st['knowers']) < 3:
         return False
     rnd, total = map(int, progress.groups())
@@ -73,6 +74,7 @@ def offers(st,ls,*,weights=None):
             # 辐射使全部打出牌计分，与依赖未计分牌的知情者互斥
             if n in ('二进之冠','孤行之冠','稳定结构') and '辐射' in held:continue
             if n=='辐射' and held & {'二进之冠','孤行之冠','稳定结构'}:continue
+            if n=='群像' and not (held & {'上流阶层','首秀','安可'}):continue
             w=weights[n]
             rec=dict(id={'穷途之冠':'qiongtu','同盟':'alliance','辐射':'radiate','苦修':'kuxiu'}.get(n,'named'),name=n)
             if n=='好事之徒':rec['blue']=20;rec['mult']=1.0
@@ -83,7 +85,7 @@ def offers(st,ls,*,weights=None):
             if n=='苦修' and rnd>8:w-=6
             if n=='好事之徒' and rnd>9:w-=5
             if n=='白银生长' and rnd>6:w-=5
-            if n=='群像' and held & {'上流阶层','首秀','安可'}:w+=8
+            if n=='群像':w+=8
             if n=='奇巧之冠' and '奇数至上' in held:w+=4
             # 03 劳伦（无 J/Q/K）全牌库均为奇偶数，提升奇偶类知情者权重
             if st.get('no_face') and n in ('偶合之冠','偶数至上','奇数至上','奇巧之冠'):w+=3

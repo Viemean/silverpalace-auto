@@ -20,7 +20,12 @@ class RewardTests(unittest.TestCase):
     def test_low(self):
         self.assertEqual(self.run_pages(screen('4/300','竞秘失败','重新挑战','领取奖励')), [])
         self.assertEqual(self.run_pages(screen('0/300','跳过','领取奖励')), [1630])
-        self.assertEqual(self.run_pages(screen('0/300','跳过并退出','重新挑战','领取奖励')), [1630])
+        self.assertEqual(self.run_pages(screen('0/300','跳过并退出','领取奖励')), [1630])
+        self.assertEqual(self.run_pages(screen('0/300','跳过并退出','重新挑战','领取奖励')), [])
+        self.assertEqual(
+            self.run_pages(screen('红藤尽头','结算'), screen('0/300','跳过并退出','重新挑战','领取奖励')),
+            [c.FIX['结算'][0], 1630],
+        )
 
     def test_enough(self):
         self.assertEqual(self.run_pages(screen('5/300','跳过','领取奖励'),

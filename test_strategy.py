@@ -141,6 +141,8 @@ class StrategyTests(unittest.TestCase):
         import advise, market
         st_pub = dict(knowers=[dict(id='named', name='公信之冠')], levels={'散证': [20, 3]}, plays=3, disc=3, seen=[])
         self.assertEqual(advise.evaluate(['AS'], st_pub)['可信度'], 23)
+        st_bad_levels = dict(knowers=[], levels={'散证': None}, plays=3, disc=3, seen=[])
+        self.assertEqual(advise.evaluate(['9M', '9R'], st_bad_levels)['牌型'], '成对')
         st_un = dict(
             knowers=[dict(id='named', name='孤行之冠'), dict(id='named', name='稳定结构')],
             levels={}, plays=3, disc=3, seen=[],
@@ -153,9 +155,22 @@ class StrategyTests(unittest.TestCase):
         res = advise.evaluate(['9M'], st_face)
         self.assertEqual(res['传闻'], 10 + 9 + 30)
         self.assertEqual(res['可信度'], 1)
+        qunxiang_joy = [dict(t='群像', cx=646, cy=309), dict(t='愉悦：可信度x1.5', cx=750, cy=365)]
+        self.assertEqual(market.offers(dict(cur_round='3/14', slots=6, knowers=[], played={}), qunxiang_joy), [])
+        with_synergy = dict(cur_round='3/14', slots=6, knowers=[dict(id='named', name='上流阶层')], played={})
+        self.assertEqual([r[1] for r in market.offers(with_synergy, qunxiang_joy)], ['群像'])
         even_offer = [dict(t='偶合之冠', cx=646, cy=309), dict(t='普通', cx=750, cy=309)]
         self.assertEqual(market.offers(dict(cur_round='3/14', slots=5, knowers=[], played={}, no_face=False), even_offer), [])
         self.assertEqual([r[1] for r in market.offers(dict(cur_round='3/14', slots=5, knowers=[], played={}, no_face=True), even_offer)], ['偶合之冠'])
+
+    def test_emergency_reroll_guards(self):
+        import market
+        base = dict(cur_round='3/14', slots=6, knowers=[dict(id='named', name='节俭')])
+        self.assertTrue(market.should_reroll(base, 14, 0, count_known=True, refreshed=False))
+        self.assertFalse(market.should_reroll(base, 14, 0, count_known=True, refreshed=True))
+        self.assertFalse(market.should_reroll(dict(base, slots=1), 14, 0))
+        for bad_round in ('2/14', '14/14', '9/4', '3/0'):
+            self.assertFalse(market.should_reroll(dict(base, cur_round=bad_round), 14, 0), bad_round)
 
 
 
