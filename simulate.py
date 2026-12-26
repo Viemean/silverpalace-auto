@@ -85,7 +85,7 @@ class Run:
     def __init__(self, cfg, seed, log=None):
         self.cfg = cfg; self.rng = random.Random(seed); self.log = log or (lambda *a: None)
         self.money = cfg.money; self.pool = getattr(cfg, 'pool', None) or (POOL, WEIGHTS)
-        self.st = dict(levels={}, knowers=[], seals=[], last_discards=cfg.disc, max_disc=cfg.disc,
+        self.st = dict(moon_feather=getattr(cfg, 'moon_feather', False), levels={}, knowers=[], seals=[], last_discards=cfg.disc, max_disc=cfg.disc,
                        max_plays=cfg.plays, slots=cfg.slots, targets={}, owned=[], played={})
 
     def hand_size(self):
@@ -105,7 +105,7 @@ class Run:
     def round(self, rnd, total, opp):
         st = self.st
         st.update(cur_round=f'{rnd}/{total}', disc=st['max_disc'], plays=st['max_plays'], pred=0, seen=[])
-        deck = [r + s for r in RANKS for s in 'MRSF']; self.rng.shuffle(deck)
+        deck = strategy.unseen([], st); self.rng.shuffle(deck)
         order = lambda c: (-RANKS.index(c[0]), c[1])  # the game shows the hand sorted high to low
         hand = sorted(deck[:self.hand_size()], key=order); deck = deck[self.hand_size():]
         me = 0; seen = self.misread(opp)
@@ -162,7 +162,7 @@ class Run:
 
     def shop(self):
         st = self.st; shop = self.draw_shop()
-        refreshed = False
+        refreshes = 0
         for turn in range(7):
             rows = self.shop_rows(shop)
             for w, n, x, y, rec in rows:
@@ -177,9 +177,11 @@ class Run:
             else:
                 if self.extra_purchase(shop):
                     continue
-                if market.should_reroll(st, self.money, turn, refreshed=refreshed):
-                    refreshed = True
-                    self.money -= self.cfg.reroll; shop = self.draw_shop()
+                if market.should_reroll(st, self.money, turn, refreshed=bool(refreshes)):
+                    price = self.cfg.reroll + (refreshes if st.get('moon_feather') else 0)
+                    self.money -= price
+                    refreshes += 1
+                    shop = self.draw_shop()
                     for k in st['knowers']:
                         if k['name'] == '好事之徒':
                             k['blue'] = k.get('blue', 0) + 20; k['mult'] = round(k.get('mult', 1.0) + .1, 2)
@@ -314,6 +316,7 @@ def parser():
     p.add_argument('--scale', type=float, default=1.0, help='multiply every target (stress test)')
     p.add_argument('--plays', type=int, default=3, help='出牌次数 per round')
     p.add_argument('--disc', type=int, default=3, help='弃牌次数 per round')
+    p.add_argument('--moon-feather', action='store_true', help='库拉蒂：26 张月亮和 26 张羽毛')
     p.add_argument('--hand', type=int, default=8, help='手牌上限')
     p.add_argument('--slots', type=int, default=6, help='知情者格子 (阿芙 6)')
     p.add_argument('--money', type=int, default=4, help='starting 秘密线索')

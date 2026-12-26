@@ -1,6 +1,7 @@
 """Route choice and draw evaluation. No GUI or persistent writes."""
 import advise,random
 from itertools import combinations
+from math import comb
 from collections import Counter
 from functools import lru_cache
 PAIR={'成对','双发','三方','三二互证','四家族'}
@@ -35,10 +36,72 @@ def two_play_finish(choices, st, need, preferred):
                 return first
     return None
 
+def flush_plan(cards, st, need, best):
+    # A sure finish already earns the maximum remaining-play reward.
+    if best['分数'] >= need:
+        return 'play', best['位置'], best
+    if not st['disc'] or any(c[1] not in 'MF' for c in cards):
+        return None
+    if '苦修' in names(st) and st['disc'] == 3 and st['plays'] > 1:
+        return None  # Keep the growth trigger unless the normal plan needs a discard.
+
+    pool = unseen(cards, st)
+    options = []
+    def hands(points):
+        return min(st['plays'] + 1, (need + points - 1) // points) if points else st['plays'] + 1
+
+    baseline = hands(best['分数'])
+    made = best['牌型'] in ('同族', '族中秘闻')
+    for suit in 'MF':
+        if made:
+            if best['出牌'][0][1] != suit:
+                continue
+            keep = best['出牌']
+            drop = [i for i in range(1, len(cards)+1) if i not in best['位置']]
+        else:
+            keep = [c for c in cards if c[1] == suit]
+            drop = [i for i, c in enumerate(cards, 1) if c[1] != suit]
+            if len(keep) != 4:
+                continue
+        n = len(drop)
+        if not 1 <= n <= min(5, len(pool)):
+            continue
+
+        def value(group):
+            hand = sorted(group, key=lambda c: advise.RANKS.index(c[0]), reverse=True)
+            return advise.evaluate(hand, st, discards=st['disc'] - 1)['分数']
+
+        floor = value(keep) if made else 0
+        scores = []
+        for card in pool:
+            if card[1] == suit:
+                scores.append(max(value(group) for group in combinations(keep + [card], 5)))
+        total = comb(len(pool), n)
+        miss = comb(len(pool) - len(scores), n)
+        points = floor * miss
+        turns = hands(floor) * miss
+        for i, score in enumerate(sorted(scores, reverse=True)):
+            count = comb(len(pool)-i-1, n-1)
+            points += count * score
+            turns += count * hands(score)
+        saved = baseline - turns / total
+        expected = points / total
+        if saved > 0 and expected >= best['分数'] or (
+                not made and st['plays'] > 1 and expected > best['分数'] and saved >= 0):
+            options.append((saved, expected, drop))
+    if options:
+        return 'discard', max(options)[2], best
+    return None
+
+
 def plan(cards,st,need):
     disc=st['disc'];plays=st['plays'];owned=names(st)
     choices=advise.solve(cards,st,discards=disc)
     best=choices[0];goal=need/max(plays,1)
+    if st.get('moon_feather') and st.get('prefer_flush', False):
+        move = flush_plan(cards, st, need, best)
+        if move:
+            return move
     if '双射之冠' in owned:
         pair=next((b for b in choices if b['牌型'] in PAIR),None)
         if pair and (pair['分数'] >= need or
@@ -66,10 +129,16 @@ def plan(cards,st,need):
         best=two_play_finish(choices,st,need,best) or best
     return 'play',best['位置'],best
 
-def draw(cards,st,goal,score):
-    remaining=[r+s for r in advise.RANKS for s in 'MRSF' if not (st.get('no_face') and r in 'JQK')]  # 03: deck has no J/Q/K
-    for c in cards+st.get('seen',[]):
+def unseen(cards, st):
+    # 库拉蒂 has two copies of each rank in both remaining suits.
+    suits = 'MMFF' if st.get('moon_feather') else 'MRSF'
+    remaining=[r+s for r in advise.RANKS for s in suits if not (st.get('no_face') and r in 'JQK')]  # 03: deck has no J/Q/K
+    for c in list(cards)+st.get('seen',[]):
         if c in remaining:remaining.remove(c)
+    return remaining
+
+def draw(cards,st,goal,score):
+    remaining = unseen(cards, st)
     if len(remaining)<5:return []
     owned=names(st);counts=Counter(c[0] for c in cards)
     candidates=set()

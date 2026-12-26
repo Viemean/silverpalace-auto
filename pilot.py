@@ -276,10 +276,13 @@ def run():
             if m:st['banner']=m[1]
             click(960,300,.9)
         elif '剩余出牌次数' in t or ('胜利奖励' in t and '秘密线索' in t):
-            for k in st['knowers']:
-                if k['name']=='苦修' and st['disc']>=3:k['mult']=round(k.get('mult',1)+.3,2)
-            save(st)
-            log('胜利',st.get('cur_round'));click(960,250,1.0)  # clue/victory page: skip at once
+            if st.get('cur_round') != st.get('rewarded_round'):
+                for k in st['knowers']:
+                    if k['name']=='苦修' and st['disc']>=3:k['mult']=round(k.get('mult',1)+.3,2)
+                st['rewarded_round'] = st.get('cur_round')
+                save(st)
+                log('胜利',st.get('cur_round'))
+            click(960,250,1.0)  # clue/victory page: skip at once
         elif ('出牌' in t or '弃牌' in t) and ('对方' in t or '火漆' in t) and '回合' in t:
             hand(st,ls)
         else:

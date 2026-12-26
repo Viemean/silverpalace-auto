@@ -17,8 +17,8 @@ GROWTH = {'双射之冠': ('red', 8 * 1.5), '饱和集': ('red', 4 * 1.0), '苦�
 
 
 @lru_cache(maxsize=32)
-def probe_hands(hand_size, plays, discards, rounds, no_face=False):
-    deck = mc.unseen([], {'no_face': no_face})
+def probe_hands(hand_size, plays, discards, rounds, no_face=False, moon_feather=False):
+    deck = mc.unseen([], {'no_face': no_face, 'moon_feather': moon_feather})
     rng = random.Random('value-policy-probes-v1')
     size = min(len(deck), hand_size + min(2, discards))
     return tuple(tuple(sorted(rng.sample(deck, size), key=mc.order)) for _ in range(rounds * plays))
@@ -45,7 +45,7 @@ class ValueShop:
         if key in self._cache:
             return self._cache[key]
         plays = st['max_plays']
-        hands = probe_hands(self.hand_size_of(st), plays, st['max_disc'], self.p['rounds'], st.get('no_face', False))
+        hands = probe_hands(self.hand_size_of(st), plays, st['max_disc'], self.p['rounds'], st.get('no_face', False), st.get('moon_feather', False))
         owned = {k['name'] for k in st['knowers']}
         out, s = [], 0
         for i, h in enumerate(hands, 1):

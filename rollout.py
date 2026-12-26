@@ -20,11 +20,16 @@ def take_out(hand, picked):
     return out
 
 
+without = take_out
+
+
 def order(card):
     return -advise.RANKS.index(card[0]), card[1]
 
 
 def unseen(cards, st):
+    if st.get('moon_feather'):
+        return strategy.unseen(cards, st)
     known = set(cards) | set(st.get('seen', []))
     counts = Counter(c[0] for c in cards) + Counter(c[0] for c in st.get('seen', []))
     pool = []
@@ -105,7 +110,14 @@ def candidates(cards, st, base, choices):
             add('play', alt['位置'], alt)
     if st['disc']:
         def keep(group):
-            add('discard', [i for i,c in reversed(list(enumerate(cards,1))) if c not in group][:5], best)
+            saved = list(group)
+            drop = []
+            for i, card in enumerate(cards, 1):
+                if card in saved:
+                    saved.remove(card)
+                else:
+                    drop.append(i)
+            add('discard', drop[::-1][:5], best)
         keep(best['计分牌'])
         ranks, suits = groups(cards, '同盟' in strategy.names(st))
         keep([c for v in ranks.values() if len(v)>=2 for c in v])

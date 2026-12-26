@@ -7,6 +7,16 @@ WEIGHTS={'二进之冠':13,'双射之冠':16,'同盟':12,'苦修':13,'节俭':14
 '辐射':9,'同谋':10,'上流阶层':9,'孪生之冠':11,'双子之冠':8,'最后一战':10,
 '安可':7,'亲与爱':9,'顺与从':8,'跳跃':7,'偶数至上':6,'奇数至上':6,'储君之冠':8,
 '特权':9,'首秀':7,'默契之冠':8,'血亲之冠':7,'偶合之冠':7,'金月之冠':7,'霜雪之冠':7,'长风之冠':7,'血蔷之冠':7}
+# 库拉蒂's classic shop. No additional item types or sale actions.
+KURATI_WEIGHTS = {**WEIGHTS,
+    '公信之冠': 0, '孤行之冠': 0, '稳定结构': 0, '好事之徒': 0,
+    '镜中之冠': 0, '同乐之冠': 0, '众者之冠': 0, '流淌之冠': 0,
+    '奇巧之冠': 0, '白银生长': 0, '群像': 0,
+    '同盟': 0, '霜雪之冠': 0, '血蔷之冠': 0, '饱和集': 19, '亲与爱': 19,
+    '血亲之冠': 13, '金月之冠': 12, '长风之冠': 12, '首秀': 11, '偶合之冠': 11,
+    '特权': 14, '储君之冠': 12, '最后一战': 15, '苦修': 17, '节俭': 10,
+    '双子之冠': 5, '默契之冠': 4, '顺与从': 3, '二进之冠': 8, '双射之冠': 11,
+    '穷途之冠': 13, '加冕': 14, '同谋': 11, '孪生之冠': 12}
 LAGER={'孤独拉格':('散证',10,2),'完美拉格':('族中秘闻',40,5),'四彩拉格':('四家族',40,4),
 '琥珀拉格':('成对',15,2),'双料拉格':('双发',20,2),'同心拉格':('同族',15,3),
 '五月拉格':('连环',30,3),'三花拉格':('三方',20,2),'烟熏拉格':('三二互证',25,3)}
@@ -47,7 +57,9 @@ def affordable(w,cost,money,rec,count=True):
     if money-cost<5 and w<10:return False  # keep a small reserve except for strong cards
     return not (rec and not count)  # a knower only when the 知情者 x/y count is on screen
 def offers(st,ls,*,weights=None):
-    if weights is None:weights=WEIGHTS
+    focused = weights is None and st.get('moon_feather') and st.get('focus_shop', False)
+    if weights is None:
+        weights = KURATI_WEIGHTS if focused else WEIGHTS
     held=names(st);slots=st.get('slots',6)-len(held);rnd=int((st.get('cur_round') or '1/1').split('/')[0])
     rows=[]
     for x,y in [(857,476),(1397,476),(857,698),(1397,698)]:
@@ -99,6 +111,14 @@ def offers(st,ls,*,weights=None):
             if slots<=2 and w<11:w-=4
             if '宿命' in desc and w<10:w-=3
         else:continue
+        if focused:
+            if rec and w < 11:
+                continue
+            if not rec:
+                if hand == '同族':
+                    w = 20
+                elif uses < 2:
+                    continue
         if w>=8:rows.append((w,n,x,y,rec))
     return sorted(rows,key=lambda item:-item[0])
 

@@ -30,12 +30,18 @@ def stamina(ls):
         if match and int(match[1])<=300:return int(match[1])
     return None
 
+def character_rules(t):
+    moon_feather = '库拉蒂' in t or ('26张月亮' in t and '26张羽毛' in t)
+    return dict(no_face='没有人物' in t, moon_feather=moon_feather)
+
 def new_run():
     old = advise.load_state()
     st = dict(levels={}, knowers=[], seals=[], last_discards=3, max_disc=old.get('max_disc', 3),
               max_plays=old.get('max_plays', 3), slots=old.get('slots', 6), targets=old.get('targets', {}))
     cf = root / 'character.json'
     if cf.exists(): st.update(json.load(open(cf, encoding='utf-8')))  # e.g. no_face for a deck without J/Q/K
+    if st.get('moon_feather'):
+        st['prefer_flush'] = '--kurati-flush' in sys.argv
     pilot.save(st)
 
 # fixed button centres (game client px), measured from screenshots: OCR only decides WHICH page, never where to click
@@ -136,7 +142,8 @@ def _main():
             if btn(ls, '挑战'):  # character page (OCR often garbles 已通关 into 已通）)
                 # 01 红蔷薇为 8/8，其余角色为 3/3
                 if re.search(r'已通.?(?:3[/／]3|8[/／]8)', t):  # character done: right arrow (1844,530) -> next character
-                    for hop in range(8):  # skip every character that is already 3/3; stop at a locked one
+                    if '--one-character' in sys.argv: return log('角色全通，停止')
+                    for hop in range(8):  # skip every character that is already done; stop at a locked one
                         click(*FIX['右箭头'], 3); ls2 = t2 = None
                         for _ in range(3):  # the slide animation can take a moment
                             ls2 = look.look()[0]; t2 = text(ls2)
@@ -148,7 +155,11 @@ def _main():
                         from PIL import Image, ImageDraw; im = Image.open(look.SHOT).convert('RGB'); ImageDraw.Draw(im).rectangle((0, im.height - 45, 420, im.height), fill=0); im.save(root / 'char_done.png')
                         return log('STOP 切换下一个角色失败（看 char_done.png）')
                     log('角色全通，切到下一个角色', t2[:80]); continue
-                json.dump(dict(no_face='没有人物' in t), open(root / 'character.json', 'w', encoding='utf-8'))  # character rules for the shop
+                rules = character_rules(t)
+                with (root / 'character.json').open('w', encoding='utf-8') as f:
+                    json.dump(rules, f)
+                if rules['moon_feather']:
+                    log('识别到库拉蒂，启用月亮羽毛牌组', '优先同族' if '--kurati-flush' in sys.argv else '沿用原打法')
                 log('点挑战'); click(*FIX['挑战'], 5); continue
             before = MOVES + pilot.CLICKS
             if before != seen: stuck = 0  # something was clicked since the last idle pass

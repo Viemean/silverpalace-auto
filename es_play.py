@@ -11,8 +11,13 @@ N, K, FLOOR, MARGIN, Z = 256, 10, .5, .02, 2.0
 
 
 def choose(cards, st, need):
-    ref = planner.choose(cards, st, need)
     s = dict(st, enhanced=True)
+    if s.get('moon_feather') and s.get('prefer_flush', False):
+        best = adv.solve(cards, s, discards=s['disc'])[0]
+        move = strat.flush_plan(cards, s, need, best)
+        if move:
+            return move
+    ref = planner.choose(cards, st, need)
     plays, disc = s['plays'], s['disc']
     base = strat.plan(cards, s, need)
     if base[0] == 'play' and base[2]['分数'] >= need:
@@ -153,7 +158,7 @@ def keep_high(cards, ref, actions, wins, pool):
     outs = Counter(c[0] for c in pool)
 
     def penalty(move):
-        extras = [cards[i-1] for i in move[1] if cards[i-1] not in used]
+        extras = mc.take_out((cards[i-1] for i in move[1]), used)
         if any(ranks[c[0]] != 1 for c in extras):
             return None
         return sum(adv.val(c) * outs[c[0]] for c in extras)
