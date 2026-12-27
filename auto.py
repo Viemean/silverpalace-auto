@@ -84,8 +84,8 @@ def discard_plan(cards, st, need, disc):
         if (ok, ev) > best[::2]: best = (ok, drop, ev)  # hit rate first, then expected (capped) score
     return best[0], best[1]
 
-SEAL_SUIT = {'趋光': 'M', '生息': 'R', '振翅': 'F', '结品': 'S'}
-SEAL_KEY = {'趋光': '月牙', '生息': '薇', '振翅': '毛', '结品': '花花'}  # suit-conversion seals: up to 3 chosen cards -> that suit (permanent)
+SEAL_SUIT = {'趋光': 'M', '生息': 'R', '振翅': 'F', '结晶': 'S'}
+SEAL_KEY = {'趋光': '月牙', '生息': '薇', '振翅': '毛', '结晶': '雪花'}  # suit-conversion seals: up to 3 chosen cards -> that suit (permanent)
 
 def use_seals(st,cards):
     return False

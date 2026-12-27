@@ -1,6 +1,7 @@
 """Card-name checks (name_check.py, used by es_shop): cases found in the PR #15 reviews and in replays of live
 screenshots. Each must give the real card or nothing, never another card."""
 import unittest
+import unittest.mock
 
 import name_check as N
 import es_shop
@@ -64,9 +65,16 @@ class HeldName(unittest.TestCase):
         self.assertEqual(N.held_name('李生之冠', D['孪生之冠'], ['孪生之冠', '饱和集'])[0], '孪生之冠')
         self.assertEqual(N.held_name('霜雪之寇', D['霜雪之冠'], ['霜雪之冠', '血蔷之冠'])[0], '霜雪之冠')
 
+    def test_no_reference_blocks_sale_even_for_exact_title(self):
+        with unittest.mock.patch.dict(D):
+            D.pop('双子之冠')
+            for desc in ('', D['双射之冠']):
+                self.assertIsNone(N.held_name('双子之冠', desc, self.held)[0])
+
     def test_swapped_to_another_held_name(self):
         held = sorted(MODELED)
-        for real in held:
+        self.assertLessEqual(MODELED - D.keys(), {'好事之徒'})
+        for real in MODELED & D.keys():
             for other in held:
                 if other != real:
                     self.assertNotEqual(N.held_name(other, D[real], held)[0], other, f'{real} shown as {other}')

@@ -41,6 +41,13 @@ def should_reroll(st, money, turn, count_known=True, refreshed=False):
     rnd, total = map(int, progress.groups())
     return 0 < rnd < total and total - rnd <= 3
 
+def record_refresh(st):
+    """Apply growth once, only after the shop charge is verified."""
+    for k in st['knowers']:
+        if k['name'] == '好事之徒':
+            k['blue'] = k.get('blue', 0) + 20
+            k['mult'] = round(k.get('mult', 1.0) + .1, 2)
+
 def sale_status(card):
     """Per instance only. None means no positive evidence of a sale."""
     desc = re.sub(r'\s+', '', card.get('desc') or '')

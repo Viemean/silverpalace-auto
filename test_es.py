@@ -10,6 +10,49 @@ def line(text, x, y):
 
 
 class EnhancedTests(unittest.TestCase):
+    def test_expanded_shop_names(self):
+        import name_check
+        from es_value import EXTRA
+        self.assertEqual(len(EXTRA), 7)
+        for n in EXTRA:
+            with self.subTest(n=n), patch.object(es_shop.auto, 'price', return_value=6):
+                lines = [line(n, 646, 309), line(name_check.REF.get(n, '普通'), 680, 360)]
+                self.assertEqual(es_shop.parse_slot(lines, 857, 476)['name'], n)
+
+    def test_growth_projection_and_swap_guards(self):
+        def policy(names, slots=5):
+            ks = [dict(id='named', name=n, paid=5, fated=False) for n in names]
+            return ValueShop(dict(knowers=ks, slots=slots, levels={}), 10, 3, TARGETS)
+        def actions(names, item, slots=5):
+            return list(policy(names, slots).candidates([dict(name=item, price=6)]))
+        p = policy(['孤行之冠', '稳定结构'])
+        self.assertEqual([k['red'] for k in p.project(p.st, 2)['knowers']], [16, 20])
+        self.assertNotIn('red', p.st['knowers'][0])
+        self.assertFalse(actions([], '群像'))
+        self.assertTrue(actions(['首秀'], '群像'))
+        self.assertFalse(actions(['首秀'], '群像', 1))
+        for n in ('孤行之冠', '稳定结构', '二进之冠'):
+            self.assertFalse(actions([n], '辐射'))
+            self.assertFalse(actions(['辐射'], n))
+            self.assertTrue(actions([n], '辐射', 1))
+        for k in p.st['knowers']:
+            self.assertEqual(p.refund(k), 2)
+            self.assertIsNone(p.refund(dict(k, fated=True)))
+
+    def test_refresh_growth_only_after_confirmed_charge(self):
+        lines = [line('桌边服务', 340, 250), line('知情者1/6', 320, 230),
+                 line('下一回合', 1203, 967), line('更换', 748, 967)]
+        for balance in (26, None, 30, 25):
+            k = ValueShop({}, 30, 3, TARGETS).rec_for(dict(name='好事之徒', price=5, desc='恐惧'))
+            st = dict(knowers=[k], cur_round='3/14')
+            with patch.object(es_shop.pilot, 'check'), patch.object(es_shop.pilot, 'save'), \
+                 patch.object(es_shop.pilot, 'log'), patch.object(es_shop.pilot, 'click'), \
+                 patch.object(es_shop.look, 'look', return_value=(lines,)), \
+                 patch.object(es_shop, 'stable_money', side_effect=[30, balance, balance]), \
+                 patch.object(ValueShop, 'choose', side_effect=[('reroll', None, None), ('leave', None, None)]):
+                self.assertEqual(es_shop.shop(st), balance == 26)
+                self.assertEqual((k['blue'], k['mult']), (90, 1.1) if balance == 26 else (70, 1.0))
+
     def test_afu_six_keep_king(self):
         cards = 'KF QR QS JF TR TF 7R 3R'.split()
         st = dict(plays=3, disc=2, money=9, cur_round='6/14',

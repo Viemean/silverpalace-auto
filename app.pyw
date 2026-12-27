@@ -1,7 +1,7 @@
 """SilverPalace 自动助手（Linux）— one window for both activities.
 
 竞秘 · 红藤秘弈 : runs campaign.py (auto progression through difficulties and characters)
-咖啡工坊         : runs coffee/coffee.py (日常营业, 三杯速刷, 五杯速刷 or 峰值营业)
+咖啡工坊         : runs coffee/coffee.py (日常营业, 第五关速刷, 第七关速刷 or 峰值营业)
 """
 
 import fcntl, json, os, re, socket, subprocess, sys, time, tkinter as tk
@@ -343,8 +343,8 @@ def pretty(line):
 # 名称、卡片摘要、顶部操作说明
 COFFEE_MODES = {
     "daily": ("日常营业", "未通关关卡", "逐关挑战未通关关卡，自动领取奖励"),
-    "fast3": ("三杯速刷", "第五关 · 轻点", "第五关 · 做完 3 杯退出，领奖重开"),
-    "fast": ("五杯速刷", "第七关 · 精准", "理论与实践 · 做完 5 杯退出，领奖重开"),
+    "fast3": ("第五关速刷", "300行程约10分钟", "做三杯 · 轻点加热，约 30 秒一局，领奖重开"),
+    "fast": ("第七关速刷", "300行程约13分钟", "做五杯 · 精准火候，约 52 秒一局，领奖重开"),
     "peak": ("峰值营业", "每局做满", "按当前选择自动领奖并重开，消耗以游戏显示为准"),
 }
 

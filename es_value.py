@@ -9,11 +9,12 @@ TARGETS = (150,225,300,1500,2250,3000,4000,6000,8000,10000,15000,20000,25000,375
 CORE = {'双射之冠', '饱和集'}
 MODELED = set('储君之冠 偶合之冠 首秀 上流阶层 加冕 金月之冠 霜雪之冠 血蔷之冠 长风之冠 奇数至上 偶数至上 安可 穷途之冠 '
               '节俭 同谋 双子之冠 双射之冠 孪生之冠 默契之冠 二进之冠 同乐之冠 镜中之冠 血亲之冠 亲与爱 顺与从 流淌之冠 '
-              '承继之冠 最后一战 饱和集 弃子之冠 互斥集 辐射 同盟 跳跃 苦修 特权 白银生长 '
-              '公信之冠 孤行之冠 稳定结构 好事之徒 众者之冠 奇巧之冠 群像'.split())
+              '承继之冠 最后一战 饱和集 弃子之冠 互斥集 辐射 同盟 跳跃 苦修 特权 白银生长'.split())
+EXTRA = set('公信之冠 孤行之冠 稳定结构 好事之徒 众者之冠 奇巧之冠 群像'.split())
+MODELED.update(EXTRA)
 IDS = {'穷途之冠': 'qiongtu', '同盟': 'alliance', '辐射': 'radiate', '苦修': 'kuxiu'}
 GROWTH = {'双射之冠': ('red', 8 * 1.5), '饱和集': ('red', 4 * 1.0), '苦修': ('mult', .3 * .5),
-          '孤行之冠': ('red', 8.0), '稳定结构': ('red', 10.0)}
+          '孤行之冠': ('red', 8), '稳定结构': ('red', 10)}
 
 
 @lru_cache(maxsize=32)
@@ -85,6 +86,8 @@ class ValueShop:
         n = item['name']; desc = item.get('desc', '')
         rec = dict(id=IDS.get(n, 'named'), name=n, paid=item['price'], fated=market.sale_status(item) is False)
         if '恐惧' in desc: rec['blue'] = 50
+        if n == '好事之徒':
+            rec.update(blue=rec.get('blue', 0) + 20, mult=1.0)
         if '狡猾' in desc: rec['red'] = 10
         if '愉悦' in desc or '怵悦' in desc: rec['joy'] = 1.5
         return rec
@@ -97,6 +100,16 @@ class ValueShop:
         return k['paid'] // 2
 
     def candidates(self, shop):
+        # 按换卡后的最终阵容做护栏校验，避免换出依赖卡或形成互斥组合
+        for action in self._candidates(shop):
+            names = {k['name'] for k in action[3]['knowers']}
+            if '辐射' in names and names & {'二进之冠', '孤行之冠', '稳定结构'}:
+                continue
+            if '群像' in names and not names & {'上流阶层', '首秀', '安可'}:
+                continue
+            yield action
+
+    def _candidates(self, shop):
         st = self.st; held = {k['name'] for k in st['knowers']}
         free = st['slots'] - len(st['knowers'])
         for slot, item in enumerate(shop):
@@ -111,10 +124,6 @@ class ValueShop:
                 yield ('buy', slot, None, dict(st, levels=dict(st['levels'], **{h: [a + b, c + r]})), item['price'], 0)
             elif n in MODELED and n not in held:
                 if st.get('no_face') and n in ('加冕', '上流阶层', '首秀', '安可', '群像'):
-                    continue
-                if (n == '二进之冠' and '辐射' in held) or (n == '辐射' and '二进之冠' in held):
-                    continue
-                if n == '群像' and not (held & {'上流阶层', '首秀', '安可'}):
                     continue
                 rec = self.rec_for(item)
                 if free > 0:

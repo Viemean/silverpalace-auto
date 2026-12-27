@@ -92,7 +92,7 @@ def shop_name(title, desc, known):
 def held_name(title, desc, held):
     """The held knower a popup shows (for selling), from its name line and description lines.
     Exact or <= 1 wrong character (names of 3+ characters, unique among held), and the description must agree.
-    A card without a reference description needs an exact name. Returns (name or None, why)."""
+    Never approve a sale without a reference description. Returns (name or None, why)."""
     t = ALIAS.get(hanzi(title), hanzi(title))
     if not t:
         return None, 'no name line'
@@ -105,6 +105,6 @@ def held_name(title, desc, held):
             return None, f'{t}: no unique held name'
         n, how = ranked[0][1], f'{t}->{ranked[0][1]}'
     if n not in REF:
-        return (n, how + ', no reference') if how == 'exact' else (None, how + ', no reference')
+        return None, how + ', no reference'
     got, why = by_description(desc, held)
     return (n, f'{how} {why}') if got == n else (None, f'{how} but {why}')

@@ -249,9 +249,7 @@ def shop(st,ls):
                 click(748,967,1.55)
                 after=game.money()
                 if after is None or after>=money:log('更换未确认',money,after);return False
-                for k in st['knowers']:
-                    if k['name']=='好事之徒':
-                        k['blue']=k.get('blue',0)+20;k['mult']=round(k.get('mult',1.0)+.1,2)
+                market.record_refresh(st)
                 save(st)
                 continue
             return any(l['t'].replace(' ','')=='下一回合' and abs(l['cx']-1203)<25 and abs(l['cy']-967)<20 for l in ls)

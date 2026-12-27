@@ -210,11 +210,9 @@ def shop(st):
             if stable_money() != money - 4 - rerolls:
                 pilot.log('更换未确认')
                 return False
-            rerolls += 1
-            for k in st['knowers']:
-                if k['name'] == '好事之徒':
-                    k['blue'] = k.get('blue', 0) + 20; k['mult'] = round(k.get('mult', 1.0) + .1, 2)
+            market.record_refresh(st)
             pilot.save(st)
+            rerolls += 1
             continue
         item = items[slot]
         x, y = SLOTS[slot]
