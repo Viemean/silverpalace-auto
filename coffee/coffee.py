@@ -159,6 +159,20 @@ def save(a, name="state"):
     cv2.imwrite(name + ".jpg", cv2.resize(a, (960, 540)))
 
 
+def heat_ready(a):
+    return cv2.matchTemplate(a[275:805, 1320:1460], UI["mark"], 5).max() >= 0.62
+
+
+def tap_heat():
+    check()
+    _key(32, 57, True)
+    try:
+        time.sleep(0.06)
+    finally:
+        _key(32, 57, False)
+    log("速刷：轻点空格 60 ms")
+
+
 def heat(a):
     # 找到精确火候文字位置，提前约一帧释放空格。
     r = cv2.matchTemplate(a[275:805, 1320:1460], UI["mark"], 5)
@@ -226,12 +240,18 @@ def run():
         raise SystemExit("未检测到游戏画面或输入通道")
     log("开始，F8 停止")
     peak = sys.argv[1:2] == ["peak"]
-    # 速刷：反复打日常营业最后一关「理论与实践」，做完前 5 杯就退出经营，拿 1 星领奖（每局 20 体力）
-    fast = sys.argv[1:] == ["fast"]
-    FAST_CUPS, FAST_LEVEL = 5, 6
+    # fast 保持原五杯速刷（第 7 关精准火候），fast3 为第 5 关三杯轻点速刷
+    fast = sys.argv[1:2] in (["fast"], ["fast3"]) and sys.argv[2:] in ([], ["--once"])
+    once = fast and sys.argv[2:] == ["--once"]
+    quick = fast and sys.argv[1] == "fast3"
+    FAST_CUPS, FAST_LEVEL = (3, 4) if quick else (5, 6)
+    tapped_cup = pending_mix = None
+    tap_at = 0.0
+    retried_heat = False
     cups = 0  # 本局已做完的杯数
-    quitting = False  # 速刷：5 杯已做完，正在退出经营
+    quitting = False  # 速刷：目标杯数已完成，正在退出经营
     quits, quit_at = 0, 0.0
+    exit_clicks = 0
     ending = False  # 速刷：已确认结束经营，等结算页
     fast_runs = 0
     target = None
@@ -377,7 +397,7 @@ def run():
                 save(a)
                 if fast:
                     if len(ls) <= FAST_LEVEL:
-                        raise SystemExit("「理论与实践」还没解锁")
+                        raise SystemExit(f"第 {FAST_LEVEL + 1} 关还没解锁")
                     target = FAST_LEVEL
                     click(230, 248 + target * 106.67)
                     time.sleep(0.85)
@@ -400,12 +420,12 @@ def run():
                     continue
                 if fast:
                     fast_runs += 1
-                    log("速刷「理论与实践」，第", fast_runs, "局")
+                    log(f"速刷第 {FAST_LEVEL + 1} 关，每局 {FAST_CUPS} 杯，第", fast_runs, "局")
                 else:
                     log("开始第", target + 1, "关")
                 click(1666, 933)
                 stage = "play"
-                cups, quitting, quits, quit_at, ending = 0, False, 0, 0.0, False
+                cups, quitting, quits, quit_at, ending, pending_mix, tapped_cup = 0, False, 0, 0.0, False, None, None
                 last = time.monotonic()
                 time.sleep(2)
             continue
@@ -416,20 +436,22 @@ def run():
             and (not fast or match(a, "claim3") <= 0.75)
             and match(a, "again") > 0.84
         ):
+            if once:
+                raise SystemExit("速刷未达领奖条件，单局模式不重试")
             if retries >= 2:
                 raise SystemExit("重试次数达到上限")
             retries += 1
             planned.clear()
             last = time.monotonic()
             if fast:
-                cups, quitting, quits, quit_at, ending = 0, False, 0, 0.0, False
+                cups, quitting, quits, quit_at, ending, pending_mix, tapped_cup = 0, False, 0, 0.0, False, None, None
                 ops = 0
             log("重新挑战")
             click(1210, 990)
             time.sleep(2)
             continue
         if (fast or peak) and stage in ("play", "after") and match(a, "claim3") > 0.75:
-            # 领奖页：跳过并退出 / 重新挑战 / 领取奖励（速刷消耗 20；峰值营业按页面当前选择领取）
+            # 领奖页：跳过并退出 / 重新挑战 / 领取奖励（按页面显示领取）
             time.sleep(0.6)
             a = screen()
             if match(a, "claim3") <= 0.75:
@@ -467,6 +489,8 @@ def run():
             claims += 1
             fails = retries = ops = 0
             log(f"已领取，累计 {claims} 次")
+            if once:
+                return log("单局速刷完成，已停止")
             target = 7 if peak else FAST_LEVEL
             if peak:
                 rounds += 1
@@ -477,7 +501,7 @@ def run():
                 log("速刷：重新挑战，第", fast_runs, "局")
             click(1213, 988)
             stage = "play"
-            cups, quitting, quits, quit_at, ending = 0, False, 0, 0.0, False
+            cups, quitting, quits, quit_at, ending, pending_mix, tapped_cup = 0, False, 0, 0.0, False, None, None
             planned.clear()
             last = time.monotonic()
             time.sleep(2)
@@ -524,21 +548,24 @@ def run():
         if quitting:
             # 速刷：按 Esc 暂停，点「退出经营」，「结束经营」框点确认，结算后照常领奖
             now = time.monotonic()
+            if ending:
+                continue  # 等结算，不重复确认
             if match(a, "endrun") > 0.8:
                 log("速刷：确认结束经营")
                 click(1131, 640)
                 ending = True
                 last = now
-                time.sleep(1.5)
                 continue
-            if ending:
-                continue  # 结束动画，等结算页
             if match(a, "paused") > 0.75:
-                save(a, "fast_quit")
+                if exit_clicks and now - quit_at < 1.2:
+                    continue
+                if exit_clicks >= 3:
+                    save(a, "fast_quit")
+                    raise SystemExit("退出经营未生效，已停止")
+                exit_clicks += 1
                 log("速刷：点击退出经营")
                 click(191, 985)
                 quit_at = last = now
-                time.sleep(1.2)
                 continue
             if now - quit_at > 2.5:
                 if quits >= 4:
@@ -555,12 +582,37 @@ def run():
         step = 0 if match(a, "beans") > 0.78 else 1 if match(a, "mix") > 0.78 else -1
         if step < 0:
             if match(a, "heat") > 0.75:
-                heat(a)
+                if not quick:
+                    heat(a)
+                elif pending_mix is not None:
+                    now = time.monotonic()
+                    if tapped_cup == cups and (retried_heat or now - tap_at < 2.5):
+                        continue
+                    if not heat_ready(a):
+                        continue
+                    if tapped_cup != cups:
+                        tap_heat()
+                        tapped_cup, tap_at, retried_heat = cups, now, False
+                    else:
+                        log("火候界面仍在，重试一次")
+                        tap_heat()
+                        retried_heat = True
             elif match(a, "foam") > 0.69:
                 foam(a)
             continue
+        if fast and pending_mix is not None:
+            if step == 0:
+                cups += 1
+                log("速刷：下一杯点单页已确认，完成", cups, "杯")
+                pending_mix = None
+                planned.clear()
+            elif time.monotonic() - pending_mix > 8:
+                raise SystemExit("配料页未翻页，已停止")
+            elif time.monotonic() - last < 1.2:
+                continue
         if fast and cups >= FAST_CUPS:
-            # 第 6 杯的点单界面出现，说明前 5 杯（含火候/奶泡）都已做完
+            # 看到目标杯数之后的新点单页才退出
+            exit_clicks = 0
             quitting = True
             continue
         if step not in planned:
@@ -603,12 +655,13 @@ def run():
             clicks = 0
             log("下一步", step, items)
             click(1610, 988)
-            if step == 1:
-                cups += 1
+            if fast and step == 1 and pending_mix is None:
+                pending_mix = time.monotonic()
             planned.clear()
             reset = 0
             last = time.monotonic()
-            time.sleep(0.36 if not step else (0.44 if target >= 4 else 1.5))
+            if not (quick and step == 1):
+                time.sleep(0.36 if not step else (0.44 if target >= 4 else 1.5))
 
 
 if __name__ == "__main__":

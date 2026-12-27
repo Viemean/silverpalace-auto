@@ -1,7 +1,7 @@
 """SilverPalace 自动助手（Linux）— one window for both activities.
 
 竞秘 · 红藤秘弈 : runs campaign.py (auto progression through difficulties and characters)
-咖啡工坊         : runs coffee/coffee.py (日常营业, 日常·速刷 or 峰值营业)
+咖啡工坊         : runs coffee/coffee.py (日常营业, 三杯速刷, 五杯速刷 or 峰值营业)
 """
 
 import fcntl, json, os, re, socket, subprocess, sys, time, tkinter as tk
@@ -205,7 +205,7 @@ class Button(tk.Canvas):
 
 
 class ModeCard(tk.Canvas):
-    """Big selectable tile (咖啡工坊): gold border and a tick when chosen."""
+    """Big selectable tile (咖啡工坊): gold border and underline when chosen."""
 
     def __init__(self, parent, var, value, title, sub, cmd):
         super().__init__(parent, bg=parent["bg"], height=70, bd=0, highlightthickness=0)
@@ -245,16 +245,11 @@ class ModeCard(tk.Canvas):
                x1 - r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
         self.create_polygon(pts, smooth=True, fill=fill, outline=edge, width=2 if on else 1)
         dim = not self.enabled and not on
-        self.create_text(18, h / 2 - 11, text=self.title, anchor="w",
-                         fill=MUTED if dim else (GOLD if on else TEXT), font=font(18, True))
-        self.create_text(18, h / 2 + 14, text=self.sub, anchor="w", fill=MUTED, font=font(12))
-        cx, cy = w - 24, h / 2
+        self.create_text(w / 2, h / 2 - 10, text=self.title,
+                         fill=MUTED if dim else (GOLD if on else TEXT), font=font(16, True))
+        self.create_text(w / 2, h / 2 + 13, text=self.sub, fill=MUTED, font=font(12))
         if on:
-            self.create_oval(cx - 11, cy - 11, cx + 11, cy + 11, fill=GOLD, outline="")
-            self.create_line(cx - 5, cy, cx - 1, cy + 4, cx + 6, cy - 5, fill=BG, width=3,
-                             capstyle="round", joinstyle="round")
-        else:
-            self.create_oval(cx - 10, cy - 10, cx + 10, cy + 10, outline=MUTED, width=1.5)
+            self.create_line(w / 2 - 14, h - 5, w / 2 + 14, h - 5, fill=GOLD, width=2)
         self.config(cursor="hand2" if self.enabled else "arrow")
 
 
@@ -348,7 +343,8 @@ def pretty(line):
 # 名称、卡片摘要、顶部操作说明
 COFFEE_MODES = {
     "daily": ("日常营业", "未通关关卡", "逐关挑战未通关关卡，自动领取奖励"),
-    "fast": ("日常·速刷", "20 行程 / 次", "理论与实践 · 做完 5 杯退出，领奖后重开"),
+    "fast3": ("三杯速刷", "第五关 · 轻点", "第五关 · 做完 3 杯退出，领奖重开"),
+    "fast": ("五杯速刷", "第七关 · 精准", "理论与实践 · 做完 5 杯退出，领奖重开"),
     "peak": ("峰值营业", "每局做满", "按当前选择自动领奖并重开，消耗以游戏显示为准"),
 }
 
@@ -434,7 +430,7 @@ class App(tk.Tk):
         for i, (val, (name, sub, _)) in enumerate(COFFEE_MODES.items()):
             self.modes.columnconfigure(i, weight=1, uniform="mode")
             m = ModeCard(self.modes, self.mode, val, name, sub, self.refresh)
-            m.grid(row=0, column=i, sticky="ew", padx=(0, 10) if i < len(COFFEE_MODES) - 1 else 0)
+            m.grid(row=0, column=i, sticky="ew", padx=(0, 6 if i + 1 < len(COFFEE_MODES) else 0))
             self.mode_cards.append(m)
         self.controls = []
         self.strategy_row = tk.Frame(main, bg=BG)
@@ -892,7 +888,7 @@ class App(tk.Tk):
             else:
                 (COFFEE_DIR / "stop.flag").unlink(missing_ok=True)
                 cmd = [str(PY), "-B", str(COFFEE_DIR / "coffee.py")]
-                if self.mode.get() in ("peak", "fast"):
+                if self.mode.get() in ("peak", "fast", "fast3"):
                     cmd.append(self.mode.get())
                 subprocess.Popen(
                     cmd,
